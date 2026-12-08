@@ -1,7 +1,7 @@
 
 const http = require("node:http");
 
-const API_KEY = process.env.OPENAI_API_KEY;
+const API_KEY = process.env.GROQ_API_KEY;
 const PORT = process.env.PORT || 10000;
 
 const server = http.createServer(async (req, res) => {
@@ -24,7 +24,7 @@ const server = http.createServer(async (req, res) => {
             "Content-Type": "application/json"
         });
         return res.end(JSON.stringify({
-            error: "API key is not configured."
+            error: "GROQ_API_KEY is missing."
         }));
     }
 
@@ -41,8 +41,8 @@ const server = http.createServer(async (req, res) => {
 
         const { messages } = JSON.parse(body);
 
-        if (!Array.isArray(messages) || messages.length === 0) {
-            throw new Error("Invalid messages.");
+        if (!Array.isArray(messages) || !messages.length) {
+            throw new Error("No messages provided.");
         }
 
         const validMessages = messages.slice(-30).map(msg => {
@@ -50,7 +50,7 @@ const server = http.createServer(async (req, res) => {
                 !["user", "assistant"].includes(msg.role) ||
                 typeof msg.content !== "string"
             ) {
-                throw new Error("Invalid message format.");
+                throw new Error("Invalid message.");
             }
 
             return {
@@ -59,8 +59,8 @@ const server = http.createServer(async (req, res) => {
             };
         });
 
-        const aiResponse = await fetch(
-            "https://api.openai.com/v1/responses",
+        const response = await fetch(
+            "https://api.groq.com/openai/v1/chat/completions",
             {
                 method: "POST",
                 headers: {
@@ -68,39 +68,48 @@ const server = http.createServer(async (req, res) => {
                     "Authorization": `Bearer ${API_KEY}`
                 },
                 body: JSON.stringify({
-                    model: "gpt-6.2-astra",
-                    instructions:
-                        "Your name is JaxGPT. You are a friendly, " +
-                        "intelligent and helpful AI assistant. " +
-                        "Answer questions clearly and accurately. " +
-                        "Help with coding, gaming, technology, " +
-                        "school and everyday questions.",
-                    input: validMessages
+                    model: "openai/gpt-oss-20b",
+                    messages: [
+                        {
+                            role: "system",
+                            content:
+                                "Your name is JaxGPT. You are a friendly, " +
+                                "intelligent and helpful AI assistant. " +
+                                "Answer questions clearly and accurately. " +
+                                "Help with coding, gaming, technology, " +
+                                "school and everyday questions."
+                        },
+                        ...validMessages
+                    ],
+                    max_completion_tokens: 2048,
+                    temperature: 0.7
                 })
             }
         );
 
-        const result = await aiResponse.json();
+        const result = await response.json();
 
-        if (!aiResponse.ok) {
+        if (!response.ok) {
             throw new Error(
-                result.error?.message || "OpenAI API error."
+                result.error?.message || "Groq API error."
             );
         }
 
-        if (!result.output_text) {
-            throw new Error("No response received from AI.");
+        const reply = result.choices?.[0]?.message?.content;
+
+        if (!reply) {
+            throw new Error("No AI response received.");
         }
 
         res.writeHead(200, {
             "Content-Type": "application/json"
         });
 
-        res.end(JSON.stringify({
-            reply: result.output_text
-        }));
+        res.end(JSON.stringify({ reply }));
 
     } catch (error) {
+        console.error(error);
+
         res.writeHead(500, {
             "Content-Type": "application/json"
         });
@@ -112,5 +121,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-    console.log("JaxGPT is running on port " + PORT);
+    console.log("JaxGPT is running!");
 });
