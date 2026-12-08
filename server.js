@@ -1,31 +1,11 @@
 
 const http = require("node:http");
 
-const API_KEY = process.env.GROQ_API_KEY;
-const POLLINATIONS_API_KEY = process.env.POLLINATIONS_API_KEY;
+const GROQ_API_KEY = process.env.GROQ_API_KEY;
+const CLOUDFLARE_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
+const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
+
 const PORT = process.env.PORT || 10000;
-
-async function readBody(req, maxSize = 100000) {
-    let body = "";
-
-    for await (const chunk of req) {
-        body += chunk;
-
-        if (body.length > maxSize) {
-            throw new Error("Request too large.");
-        }
-    }
-
-    return JSON.parse(body);
-}
-
-function sendJson(res, status, data) {
-    res.writeHead(status, {
-        "Content-Type": "application/json"
-    });
-
-    res.end(JSON.stringify(data));
-}
 
 const server = http.createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -37,94 +17,167 @@ const server = http.createServer(async (req, res) => {
         return res.end();
     }
 
-    // IMAGE GENERATION
-    if (req.method === "POST" && req.url === "/image") {
-        if (!POLLINATIONS_API_KEY) {
-            return sendJson(res, 500, {
-                error: "POLLINATIONS_API_KEY is missing from Render."
-            });
+    function sendJson(status, data) {
+        res.writeHead(status, {
+            "Content-Type": "application/json"
+        });
+        res.end(JSON.stringify(data));
+    }
+
+    async function readBody(maxSize = 100000) {
+        let body = "";
+
+        for await (const chunk of req) {
+            body += chunk;
+
+            if (body.length > maxSize) {
+                throw new Error("Request too large.");
+            }
         }
 
-        try {
-            const body = await readBody(req, 10000);
+        return JSON.parse(body);
+    }
+
+    try {
+
+        // =====================================
+        // IMAGE GENERATION WITH CLOUDFLARE
+        // =====================================
+
+        if (req.method === "POST" && req.url === "/image") {
+
+            if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
+                return sendJson(500, {
+                    error: "Cloudflare API token or Account ID is missing from Render."
+                });
+            }
+
+            const body = await readBody(10000);
             const prompt = body.prompt;
 
-            if (typeof prompt !== "string" || !prompt.trim()) {
-                throw new Error("Please provide an image description.");
+            if (
+                typeof prompt !== "string" ||
+                !prompt.trim() ||
+                prompt.length > 2048
+            ) {
+                return sendJson(400, {
+                    error: "Please provide an image description under 2048 characters."
+                });
             }
 
-            if (prompt.length > 1500) {
-                throw new Error("Image description is too long.");
-            }
+            const model = "@cf/black-forest-labs/flux-1-schnell";
 
-            const imageUrl =
-                "https://gen.pollinations.ai/image/" +
-                encodeURIComponent(prompt.trim()) +
-                "?model=black-forest-labs/flux.1-schnell&width=1024&height=1024";
+            const cloudflareUrl =
+                `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`;
 
-            const imageResponse = await fetch(imageUrl, {
-                method: "GET",
+            const response = await fetch(cloudflareUrl, {
+                method: "POST",
                 headers: {
-                    "Authorization": `Bearer ${POLLINATIONS_API_KEY}`
+                    "Authorization": `Bearer ${CLOUDFLARE_API_TOKEN}`,
+                    "Content-Type": "application/json"
                 },
+                body: JSON.stringify({
+                    prompt: prompt.trim()
+                }),
                 signal: AbortSignal.timeout(120000)
             });
 
-            if (!imageResponse.ok) {
-                const errorText = await imageResponse.text();
-
-                throw new Error(
-                    "Pollinations error (" +
-                    imageResponse.status +
-                    "): " +
-                    errorText.slice(0, 500)
-                );
-            }
-
             const contentType =
-                imageResponse.headers.get("content-type") || "";
+                response.headers.get("content-type") || "";
 
-            if (!contentType.startsWith("image/")) {
-                throw new Error("The image service returned an invalid file.");
+            if (!response.ok) {
+                const errorText = await response.text();
+
+                console.error("Cloudflare error:", errorText);
+
+                let errorMessage = "Cloudflare image generation failed.";
+
+                try {
+                    const errorData = JSON.parse(errorText);
+
+                    errorMessage =
+                        errorData.errors?.[0]?.message ||
+                        errorData.error ||
+                        errorMessage;
+                } catch (ignored) {}
+
+                return sendJson(response.status, {
+                    error: errorMessage
+                });
             }
 
-            const imageBuffer = Buffer.from(
-                await imageResponse.arrayBuffer()
-            );
+            let imageBuffer;
+            let imageType = "image/png";
+
+            // Some API responses return the image directly.
+            if (contentType.startsWith("image/")) {
+
+                const arrayBuffer = await response.arrayBuffer();
+                imageBuffer = Buffer.from(arrayBuffer);
+                imageType = contentType.split(";")[0];
+
+            } else {
+
+                // Other responses return base64 inside JSON.
+                const result = await response.json();
+
+                const base64Image =
+                    result.result?.image ||
+                    result.image ||
+                    (typeof result.result === "string"
+                        ? result.result
+                        : null);
+
+                if (!result.success && result.success !== undefined) {
+                    throw new Error(
+                        result.errors?.[0]?.message ||
+                        "Cloudflare could not generate the image."
+                    );
+                }
+
+                if (
+                    typeof base64Image !== "string" ||
+                    !base64Image
+                ) {
+                    throw new Error(
+                        "Cloudflare did not return an image."
+                    );
+                }
+
+                imageBuffer = Buffer.from(base64Image, "base64");
+            }
+
+            if (!imageBuffer || imageBuffer.length === 0) {
+                throw new Error("The generated image was empty.");
+            }
 
             res.writeHead(200, {
-                "Content-Type": contentType,
+                "Content-Type": imageType,
                 "Content-Length": imageBuffer.length,
-                "Content-Disposition": "inline; filename=\"jaxgpt-image.png\"",
+                "Content-Disposition": 'inline; filename="jaxgpt-image.png"',
                 "Cache-Control": "no-store"
             });
 
             return res.end(imageBuffer);
+        }
 
-        } catch (error) {
-            console.error("Image generation error:", error);
+        // =====================================
+        // NORMAL AI CHAT WITH GROQ
+        // =====================================
 
-            return sendJson(res, 500, {
-                error: error.message || "Image generation failed."
+        if (req.method !== "POST" || req.url !== "/chat") {
+            return sendJson(404, {
+                error: "Not found"
             });
         }
-    }
 
-    // NORMAL AI CHAT
-    if (req.method !== "POST" || req.url !== "/chat") {
-        return sendJson(res, 404, {
-            error: "Not found."
-        });
-    }
+        if (!GROQ_API_KEY) {
+            return sendJson(500, {
+                error: "GROQ_API_KEY is missing from Render."
+            });
+        }
 
-    if (!API_KEY) {
-        return sendJson(res, 500, {
-            error: "GROQ_API_KEY is missing."
-        });
-    }
-
-    try {
-        const body = await readBody(req);
+        const body = await readBody(100000);
         const messages = body.messages;
 
         if (!Array.isArray(messages) || !messages.length) {
@@ -132,6 +185,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         const validMessages = messages.slice(-30).map(msg => {
+
             if (
                 !["user", "assistant"].includes(msg.role) ||
                 typeof msg.content !== "string"
@@ -151,7 +205,7 @@ const server = http.createServer(async (req, res) => {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    "Authorization": `Bearer ${API_KEY}`
+                    "Authorization": `Bearer ${GROQ_API_KEY}`
                 },
                 body: JSON.stringify({
                     model: "openai/gpt-oss-20b",
@@ -165,8 +219,7 @@ const server = http.createServer(async (req, res) => {
                                 "Never claim that OpenAI made you. " +
                                 "You are a friendly, intelligent and helpful AI assistant. " +
                                 "Answer questions clearly and accurately. " +
-                                "Help with coding, gaming, technology, school and everyday questions. " +
-                                "You can help users write code and explain programming."
+                                "Help with coding, gaming, technology, school and everyday questions."
                         },
                         ...validMessages
                     ],
@@ -190,12 +243,15 @@ const server = http.createServer(async (req, res) => {
             throw new Error("No AI response received.");
         }
 
-        return sendJson(res, 200, { reply });
+        return sendJson(200, {
+            reply
+        });
 
     } catch (error) {
-        console.error("Chat error:", error);
 
-        return sendJson(res, 500, {
+        console.error(error);
+
+        return sendJson(500, {
             error: error.message || "Server error."
         });
     }
