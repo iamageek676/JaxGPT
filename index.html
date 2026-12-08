@@ -1,0 +1,1217 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JaxGPT</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    background: #101114;
+    color: #f1f1f1;
+    font-family: Arial, sans-serif;
+    height: 100vh;
+    overflow: hidden;
+}
+
+button, input, textarea { font-family: inherit; }
+button { cursor: pointer; }
+
+#authScreen {
+    position: fixed;
+    inset: 0;
+    background: #101114;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 1000;
+}
+
+.auth-card {
+    width: 100%;
+    max-width: 400px;
+    background: #191a20;
+    border: 1px solid #30313a;
+    border-radius: 18px;
+    padding: 32px;
+}
+
+.auth-logo {
+    text-align: center;
+    font-size: 34px;
+    font-weight: bold;
+    margin-bottom: 28px;
+}
+
+.auth-logo span, .logo span, .welcome h1 span { color: #8b75ff; }
+
+.auth-card h2 { text-align: center; margin-bottom: 10px; }
+
+.auth-subtitle {
+    color: #999;
+    text-align: center;
+    font-size: 14px;
+    margin-bottom: 25px;
+}
+
+.auth-card label {
+    display: block;
+    font-size: 13px;
+    margin: 15px 0 8px;
+    color: #ccc;
+}
+
+.auth-card input {
+    width: 100%;
+    padding: 13px;
+    background: #101114;
+    border: 1px solid #393a43;
+    border-radius: 9px;
+    outline: none;
+    color: white;
+    font-size: 14px;
+}
+
+.auth-card input:focus { border-color: #8b75ff; }
+
+.auth-button {
+    width: 100%;
+    padding: 13px;
+    margin-top: 22px;
+    background: #8b75ff;
+    color: white;
+    border: none;
+    border-radius: 9px;
+    font-size: 15px;
+    font-weight: bold;
+}
+
+.auth-button:hover { background: #a08eff; }
+.auth-button:disabled { opacity: .6; cursor: not-allowed; }
+
+.auth-switch {
+    text-align: center;
+    margin-top: 20px;
+    color: #999;
+    font-size: 13px;
+}
+
+.auth-switch button {
+    color: #a394ff;
+    background: none;
+    border: none;
+    font-weight: bold;
+}
+
+.auth-message {
+    color: #ff8585;
+    text-align: center;
+    font-size: 13px;
+    margin-top: 15px;
+    line-height: 1.5;
+}
+
+.auth-footer {
+    color: #666;
+    text-align: center;
+    font-size: 11px;
+    margin-top: 28px;
+}
+
+.app { display: flex; height: 100vh; }
+
+.sidebar {
+    width: 255px;
+    min-width: 255px;
+    background: #17181c;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid #292a30;
+}
+
+.logo {
+    font-size: 25px;
+    font-weight: bold;
+    margin-bottom: 30px;
+}
+
+.new-chat {
+    background: #292a32;
+    border: 1px solid #383942;
+    color: white;
+    padding: 13px;
+    border-radius: 10px;
+    text-align: left;
+}
+
+.new-chat:hover { background: #383943; }
+
+.history-heading {
+    color: #888;
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    margin: 24px 0 10px;
+    text-transform: uppercase;
+}
+
+.chat-history {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 -5px;
+}
+
+.history-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 8px;
+}
+
+.history-item.active { background: #292a32; }
+
+.history-open {
+    flex: 1;
+    min-width: 0;
+    padding: 10px;
+    color: #ddd;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.history-open:hover { background: #30313a; }
+
+.history-delete {
+    color: #999;
+    background: transparent;
+    border: none;
+    padding: 8px;
+    border-radius: 6px;
+}
+
+.history-delete:hover {
+    color: #ff8585;
+    background: #3a2529;
+}
+
+.history-empty {
+    color: #777;
+    font-size: 12px;
+    padding: 8px;
+    line-height: 1.5;
+}
+
+.sidebar-bottom {
+    margin-top: auto;
+    color: #888;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.account {
+    border-top: 1px solid #30313a;
+    padding-top: 15px;
+    margin-top: 15px;
+    overflow-wrap: anywhere;
+}
+
+.account button {
+    background: #292a32;
+    border: 1px solid #383942;
+    color: white;
+    padding: 9px 12px;
+    border-radius: 8px;
+    margin-top: 10px;
+}
+
+.main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.topbar {
+    height: 65px;
+    min-height: 65px;
+    border-bottom: 1px solid #292a30;
+    display: flex;
+    align-items: center;
+    padding: 0 25px;
+    justify-content: space-between;
+    font-weight: bold;
+}
+
+.topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+}
+
+.status {
+    color: #a394ff;
+    font-size: 12px;
+    font-weight: normal;
+}
+
+.fullscreen-button {
+    background: #292a32;
+    border: 1px solid #41424d;
+    color: white;
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 13px;
+}
+
+.fullscreen-button:hover {
+    background: #393a46;
+    border-color: #8b75ff;
+}
+
+.app:fullscreen {
+    width: 100%;
+    height: 100%;
+    background: #101114;
+}
+
+.chat {
+    flex: 1;
+    overflow-y: auto;
+    padding: 35px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 25px;
+}
+
+.welcome {
+    margin: auto;
+    text-align: center;
+    max-width: 500px;
+}
+
+.welcome h1 {
+    font-size: 38px;
+    margin-bottom: 12px;
+}
+
+.welcome p {
+    color: #999;
+    line-height: 1.6;
+}
+
+.message {
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+    display: flex;
+    gap: 13px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.avatar {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    border-radius: 10px;
+    background: #8b75ff;
+    display: grid;
+    place-items: center;
+    font-weight: bold;
+}
+
+.user .avatar { background: #33343c; }
+
+.message-content {
+    flex: 1;
+    padding-top: 4px;
+    min-width: 0;
+}
+
+.message-name {
+    font-weight: bold;
+    margin-bottom: 5px;
+    font-size: 13px;
+}
+
+.user .message-name { color: #b9b9c2; }
+.bot .message-name { color: #a394ff; }
+
+.input-area { padding: 15px 20px 22px; }
+
+.input-box {
+    max-width: 780px;
+    margin: auto;
+    background: #202127;
+    border: 1px solid #393a43;
+    border-radius: 15px;
+    display: flex;
+    align-items: center;
+    padding: 10px;
+    gap: 10px;
+}
+
+.input-box:focus-within { border-color: #8b75ff; }
+
+textarea {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    resize: none;
+    color: white;
+    font-size: 15px;
+    padding: 10px;
+    max-height: 150px;
+}
+
+textarea::placeholder { color: #85858f; }
+
+.send {
+    width: 42px;
+    height: 42px;
+    border: none;
+    border-radius: 10px;
+    background: #8b75ff;
+    color: white;
+    font-size: 20px;
+}
+
+.send:hover { background: #a08eff; }
+.send:disabled { opacity: .5; }
+
+.disclaimer {
+    color: #666;
+    font-size: 11px;
+    text-align: center;
+    margin-top: 12px;
+}
+
+.code-block {
+    margin: 12px 0;
+    background: #111218;
+    border: 1px solid #393a43;
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.code-block-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background: #252630;
+    color: #aaa;
+    font-size: 12px;
+}
+
+.code-copy {
+    background: #393a46;
+    color: white;
+    border: 0;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 11px;
+}
+
+.code-block pre {
+    margin: 0;
+    padding: 14px;
+    overflow-x: auto;
+    color: #e8e8ef;
+    font: 13px/1.6 Consolas, Monaco, monospace;
+    white-space: pre;
+}
+
+.generated-image {
+    display: block;
+    width: 100%;
+    max-width: 560px;
+    height: auto;
+    border-radius: 12px;
+    border: 1px solid #393a43;
+    margin-top: 10px;
+}
+
+.image-download {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 9px 13px;
+    border-radius: 8px;
+    background: #8b75ff;
+    color: white;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: bold;
+}
+
+.image-download:hover { background: #a08eff; }
+
+@media(max-width:650px) {
+    .sidebar {
+        display: flex;
+        width: 200px;
+        min-width: 200px;
+        padding: 12px;
+    }
+
+    .welcome h1 { font-size: 30px; }
+    .chat { padding: 25px 14px; }
+    .input-area { padding: 12px; }
+    .topbar { padding: 0 12px; }
+    .topbar-right { gap: 8px; }
+    .status { display: none; }
+    .fullscreen-button { padding: 8px; }
+}
+</style>
+</head>
+
+<body>
+
+<div id="authScreen">
+    <div class="auth-card">
+        <div class="auth-logo">Jax<span>GPT</span></div>
+        <h2 id="authTitle">Welcome back</h2>
+        <p class="auth-subtitle" id="authSubtitle">
+            Sign in to continue to JaxGPT.
+        </p>
+
+        <form id="authForm">
+            <label for="email">Email address</label>
+            <input id="email" type="email"
+                placeholder="you@example.com"
+                autocomplete="email" required>
+
+            <label for="password">Password</label>
+            <input id="password" type="password"
+                placeholder="Enter your password"
+                autocomplete="current-password"
+                minlength="6" required>
+
+            <button class="auth-button" id="authSubmit" type="submit">
+                Sign In
+            </button>
+        </form>
+
+        <p class="auth-switch">
+            <span id="switchText">Don't have an account?</span>
+            <button id="switchButton" type="button">Sign Up</button>
+        </p>
+
+        <p class="auth-message" id="authMessage"></p>
+        <p class="auth-footer">JaxGPT by the amazing team at Jax & Co.</p>
+    </div>
+</div>
+
+<div class="app" id="app" style="display:none">
+    <aside class="sidebar">
+        <div class="logo">Jax<span>GPT</span></div>
+        <button class="new-chat" onclick="newChat()">+ &nbsp; New Chat</button>
+
+        <div class="history-heading">Your chats</div>
+        <div class="chat-history" id="chatHistory">
+            <div class="history-empty">Your saved chats will appear here.</div>
+        </div>
+
+        <div class="sidebar-bottom">
+            <b>JaxGPT</b><br>
+            Your personal AI assistant.<br>
+            Created by Jax & Co.
+
+            <div class="account">
+                <div id="accountEmail"></div>
+                <button onclick="signOut()">Sign Out</button>
+            </div>
+        </div>
+    </aside>
+
+    <main class="main">
+        <header class="topbar">
+            <span>JaxGPT</span>
+
+            <div class="topbar-right">
+                <span class="status">● AI READY</span>
+                <button class="fullscreen-button"
+                    id="fullscreenButton"
+                    onclick="toggleFullscreen()"
+                    title="Toggle fullscreen">
+                    ⛶ Fullscreen
+                </button>
+            </div>
+        </header>
+
+        <section class="chat" id="chat">
+            <div class="welcome" id="welcome">
+                <h1>Hey, I'm <span>JaxGPT.</span></h1>
+                <p>Your personal AI assistant. Ask me anything, and let's figure it out together.</p>
+            </div>
+        </section>
+
+        <footer class="input-area">
+            <div class="input-box">
+                <textarea id="prompt"
+                    placeholder="Message JaxGPT or ask it to make a picture..."
+                    rows="1"></textarea>
+                <button class="send" id="send">↑</button>
+            </div>
+            <p class="disclaimer">JaxGPT can make mistakes. Check important information.</p>
+        </footer>
+    </main>
+</div>
+
+<script>
+/* FULLSCREEN */
+
+async function toggleFullscreen() {
+    const target = document.getElementById("app");
+
+    try {
+        if (!document.fullscreenElement) {
+            await target.requestFullscreen();
+        } else {
+            await document.exitFullscreen();
+        }
+    } catch (error) {
+        alert("Fullscreen could not be enabled: " + error.message);
+    }
+}
+
+function updateFullscreenButton() {
+    const button = document.getElementById("fullscreenButton");
+    if (!button) return;
+
+    const active = !!document.fullscreenElement;
+    button.textContent = active ? "⛶ Exit Fullscreen" : "⛶ Fullscreen";
+    button.title = active ? "Exit fullscreen" : "Enter fullscreen";
+}
+
+document.addEventListener("fullscreenchange", updateFullscreenButton);
+
+/* SUPABASE */
+
+const SUPABASE_URL = "https://xhpdqmfcfnhfjlimxlpw.supabase.co";
+const SUPABASE_KEY = "sb_publishable_SYcw9qHsMgJ_Vgg9lM94Ug_yjuD2oNO";
+
+const supabaseClient = window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+);
+
+const API_URL = "https://jaxgpt.onrender.com/chat";
+const IMAGE_API_URL = "https://jaxgpt.onrender.com/image";
+
+let history = [];
+let busy = false;
+let isSignUp = false;
+let currentUser = null;
+let currentChatId = null;
+let savedChats = [];
+
+const chat = document.getElementById("chat");
+const promptBox = document.getElementById("prompt");
+const sendButton = document.getElementById("send");
+
+const authForm = document.getElementById("authForm");
+const authMessage = document.getElementById("authMessage");
+const authScreen = document.getElementById("authScreen");
+const app = document.getElementById("app");
+
+/* AUTHENTICATION */
+
+document.getElementById("switchButton").addEventListener("click", function() {
+    isSignUp = !isSignUp;
+
+    document.getElementById("authTitle").textContent =
+        isSignUp ? "Create an account" : "Welcome back";
+
+    document.getElementById("authSubtitle").textContent =
+        isSignUp ? "Create your JaxGPT account." : "Sign in to continue to JaxGPT.";
+
+    document.getElementById("authSubmit").textContent =
+        isSignUp ? "Create Account" : "Sign In";
+
+    document.getElementById("switchText").textContent =
+        isSignUp ? "Already have an account?" : "Don't have an account?";
+
+    document.getElementById("switchButton").textContent =
+        isSignUp ? "Sign In" : "Sign Up";
+
+    document.getElementById("password").autocomplete =
+        isSignUp ? "new-password" : "current-password";
+
+    authMessage.textContent = "";
+});
+
+authForm.addEventListener("submit", async function(event) {
+    event.preventDefault();
+
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const submitButton = document.getElementById("authSubmit");
+
+    submitButton.disabled = true;
+    submitButton.textContent = "Please wait...";
+    authMessage.textContent = "";
+
+    try {
+        if (isSignUp) {
+            const { data, error } = await supabaseClient.auth.signUp({ email, password });
+            if (error) throw error;
+
+            if (data.session) {
+                await showApp(data.user);
+            } else {
+                authMessage.style.color = "#a394ff";
+                authMessage.textContent = "Account created! You can now sign in.";
+            }
+        } else {
+            const { data, error } = await supabaseClient.auth.signInWithPassword({
+                email, password
+            });
+
+            if (error) throw error;
+            await showApp(data.user);
+        }
+    } catch (error) {
+        authMessage.style.color = "#ff8585";
+        authMessage.textContent = error.message;
+    } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = isSignUp ? "Create Account" : "Sign In";
+    }
+});
+
+/* SHOW APP */
+
+async function showApp(user) {
+    if (currentUser && currentUser.id === user.id &&
+        app.style.display !== "none") return;
+
+    currentUser = user;
+    authScreen.style.display = "none";
+    app.style.display = "flex";
+
+    document.getElementById("accountEmail").textContent = user.email || "Signed in";
+    await loadSavedChats();
+}
+
+/* SIGN OUT */
+
+async function signOut() {
+    const { error } = await supabaseClient.auth.signOut();
+
+    if (error) {
+        alert(error.message);
+        return;
+    }
+
+    currentUser = null;
+    history = [];
+    currentChatId = null;
+    savedChats = [];
+    renderChatList();
+
+    if (document.fullscreenElement) {
+        await document.exitFullscreen();
+    }
+
+    app.style.display = "none";
+    authScreen.style.display = "flex";
+    authForm.reset();
+    authMessage.textContent = "";
+}
+
+/* CHECK LOGIN */
+
+async function checkLogin() {
+    const { data, error } = await supabaseClient.auth.getSession();
+
+    if (error) {
+        authMessage.textContent = error.message;
+        return;
+    }
+
+    if (data.session) await showApp(data.session.user);
+}
+
+supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_IN" && session) showApp(session.user);
+});
+
+/* SAVED CHATS */
+
+function renderChatList() {
+    const list = document.getElementById("chatHistory");
+    list.innerHTML = "";
+
+    if (!savedChats.length) {
+        const empty = document.createElement("div");
+        empty.className = "history-empty";
+        empty.textContent = "No saved chats yet.";
+        list.appendChild(empty);
+        return;
+    }
+
+    savedChats.forEach(savedChat => {
+        const item = document.createElement("div");
+        item.className = "history-item" +
+            (savedChat.id === currentChatId ? " active" : "");
+
+        const openButton = document.createElement("button");
+        openButton.className = "history-open";
+        openButton.textContent = savedChat.title || "New chat";
+        openButton.onclick = () => openChat(savedChat.id);
+
+        const deleteButton = document.createElement("button");
+        deleteButton.className = "history-delete";
+        deleteButton.textContent = "×";
+        deleteButton.title = "Delete chat";
+        deleteButton.onclick = () => deleteChat(savedChat.id);
+
+        item.appendChild(openButton);
+        item.appendChild(deleteButton);
+        list.appendChild(item);
+    });
+}
+
+async function loadSavedChats() {
+    if (!currentUser) return;
+
+    const { data, error } = await supabaseClient
+        .from("chats")
+        .select("id, title, messages, created_at, updated_at")
+        .eq("user_id", currentUser.id)
+        .order("updated_at", { ascending: false });
+
+    if (error) {
+        console.error("Could not load saved chats:", error.message);
+        alert("Could not load your saved chats: " + error.message);
+        return;
+    }
+
+    savedChats = data || [];
+    renderChatList();
+}
+
+async function saveCurrentChat() {
+    if (!currentUser || !history.length) return;
+
+    const firstUserMessage = history.find(message => message.role === "user");
+    const title = firstUserMessage ? firstUserMessage.content.slice(0, 45) : "New chat";
+
+    const chatData = {
+        user_id: currentUser.id,
+        title,
+        messages: history,
+        updated_at: new Date().toISOString()
+    };
+
+    if (!currentChatId) {
+        const { data, error } = await supabaseClient
+            .from("chats")
+            .insert(chatData)
+            .select("id")
+            .single();
+
+        if (error) {
+            console.error("Could not save chat:", error.message);
+            alert("Your message could not be saved: " + error.message);
+            return;
+        }
+
+        currentChatId = data.id;
+    } else {
+        const { error } = await supabaseClient
+            .from("chats")
+            .update(chatData)
+            .eq("id", currentChatId)
+            .eq("user_id", currentUser.id);
+
+        if (error) {
+            console.error("Could not update chat:", error.message);
+            alert("Your chat could not be saved: " + error.message);
+            return;
+        }
+    }
+
+    await loadSavedChats();
+}
+
+async function openChat(chatId) {
+    if (busy || !currentUser) return;
+
+    const { data, error } = await supabaseClient
+        .from("chats")
+        .select("id, title, messages")
+        .eq("id", chatId)
+        .eq("user_id", currentUser.id)
+        .single();
+
+    if (error) {
+        alert("Could not open this chat: " + error.message);
+        return;
+    }
+
+    currentChatId = data.id;
+    history = Array.isArray(data.messages) ? data.messages : [];
+    chat.innerHTML = "";
+
+    if (!history.length) {
+        showWelcome();
+    } else {
+        history.forEach(message => {
+            if (message.imageUrl) {
+                addSavedImage(message.imageUrl, message.prompt || "");
+            } else {
+                addMessage(message.role === "user" ? "user" : "assistant",
+                    message.content || "");
+            }
+        });
+    }
+
+    renderChatList();
+    chat.scrollTop = chat.scrollHeight;
+}
+
+async function deleteChat(chatId) {
+    if (!currentUser) return;
+    if (!confirm("Delete this conversation permanently?")) return;
+
+    const { error } = await supabaseClient
+        .from("chats")
+        .delete()
+        .eq("id", chatId)
+        .eq("user_id", currentUser.id);
+
+    if (error) {
+        alert("Could not delete this chat: " + error.message);
+        return;
+    }
+
+    if (currentChatId === chatId) newChat();
+    await loadSavedChats();
+}
+
+/* MESSAGE DISPLAY */
+
+function renderMessageBody(container, text, role) {
+    container.replaceChildren();
+
+    if (role === "user") {
+        container.textContent = text;
+        return;
+    }
+
+    const parts = String(text).split(/```([\w#+.-]*)\n([\s\S]*?)```/g);
+
+    for (let i = 0; i < parts.length;) {
+        const plainText = parts[i++];
+
+        if (plainText) {
+            const paragraph = document.createElement("div");
+            paragraph.textContent = plainText;
+            container.appendChild(paragraph);
+        }
+
+        if (i < parts.length) {
+            const language = parts[i++] || "Code";
+            const code = parts[i++] || "";
+
+            const block = document.createElement("div");
+            block.className = "code-block";
+
+            const header = document.createElement("div");
+            header.className = "code-block-header";
+
+            const languageLabel = document.createElement("span");
+            languageLabel.textContent = language;
+
+            const copyButton = document.createElement("button");
+            copyButton.className = "code-copy";
+            copyButton.textContent = "Copy code";
+
+            copyButton.addEventListener("click", async () => {
+                try {
+                    await navigator.clipboard.writeText(code);
+                    copyButton.textContent = "Copied!";
+                    setTimeout(() => copyButton.textContent = "Copy code", 1500);
+                } catch (error) {
+                    copyButton.textContent = "Copy unavailable";
+                }
+            });
+
+            header.appendChild(languageLabel);
+            header.appendChild(copyButton);
+
+            const pre = document.createElement("pre");
+            const codeElement = document.createElement("code");
+            codeElement.textContent = code;
+            pre.appendChild(codeElement);
+
+            block.appendChild(header);
+            block.appendChild(pre);
+            container.appendChild(block);
+        }
+    }
+}
+
+function addMessage(role, text) {
+    const welcome = document.getElementById("welcome");
+    if (welcome) welcome.remove();
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "message " + (role === "user" ? "user" : "bot");
+
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    avatar.textContent = role === "user" ? "Y" : "J";
+
+    const content = document.createElement("div");
+    content.className = "message-content";
+
+    const name = document.createElement("div");
+    name.className = "message-name";
+    name.textContent = role === "user" ? "You" : "JaxGPT";
+
+    const body = document.createElement("div");
+    body.className = "message-body";
+    renderMessageBody(body, text, role);
+
+    content.appendChild(name);
+    content.appendChild(body);
+    wrapper.appendChild(avatar);
+    wrapper.appendChild(content);
+
+    chat.appendChild(wrapper);
+    chat.scrollTop = chat.scrollHeight;
+    return wrapper;
+}
+
+function addSavedImage(imageUrl, prompt) {
+    const wrapper = addMessage("assistant", "");
+    const body = wrapper.querySelector(".message-body");
+    body.textContent = "Here's the image you generated:";
+
+    const image = document.createElement("img");
+    image.className = "generated-image";
+    image.src = imageUrl;
+    image.alt = prompt || "Generated image";
+
+    const link = document.createElement("a");
+    link.className = "image-download";
+    link.href = imageUrl;
+    link.download = "jaxgpt-image.png";
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Open / Download image";
+
+    body.appendChild(image);
+    body.appendChild(document.createElement("br"));
+    body.appendChild(link);
+}
+
+/* IMAGE REQUEST DETECTION */
+
+function getImagePrompt(message) {
+    const text = message.trim();
+
+    if (
+        /\b(code|coding|program|script|html|css|javascript|python)\b/i.test(text) &&
+        !/\b(make|create|generate|draw|paint|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\b/i.test(text)
+    ) return null;
+
+    const patterns = [
+        /\b(?:make|create|generate|draw|paint|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of\s+)?(.+)/i,
+        /\b(?:image|picture|photo|illustration|artwork|drawing)\s+of\s+(.+)/i,
+        /\b(?:draw|paint)\s+(?:me\s+)?(.+)/i
+    ];
+
+    for (const pattern of patterns) {
+        const match = text.match(pattern);
+        if (match && match[1] && match[1].trim()) return match[1].trim();
+    }
+
+    return null;
+}
+
+/* IMAGE DISPLAY AND DOWNLOAD */
+
+function addGeneratedImage(blob, prompt) {
+    const wrapper = addMessage("assistant", "");
+    const body = wrapper.querySelector(".message-body");
+    body.textContent = "Here's the image you asked for:";
+
+    const imageUrl = URL.createObjectURL(blob);
+
+    const image = document.createElement("img");
+    image.className = "generated-image";
+    image.src = imageUrl;
+    image.alt = prompt;
+
+    const download = document.createElement("a");
+    download.className = "image-download";
+    download.href = imageUrl;
+    download.download = "jaxgpt-image." +
+        (blob.type.includes("png") ? "png" :
+         blob.type.includes("webp") ? "webp" : "jpg");
+    download.textContent = "Download image";
+
+    body.appendChild(image);
+    body.appendChild(document.createElement("br"));
+    body.appendChild(download);
+}
+
+/* SEND MESSAGE */
+
+function handleKey(event) {
+    if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendMessage();
+    }
+}
+
+async function sendMessage() {
+    const message = promptBox.value.trim();
+    if (!message || busy || !currentUser) return;
+
+    busy = true;
+    sendButton.disabled = true;
+    promptBox.value = "";
+    promptBox.style.height = "auto";
+
+    addMessage("user", message);
+    history.push({ role: "user", content: message });
+    await saveCurrentChat();
+
+    const typing = addMessage("assistant", "JaxGPT is thinking...");
+
+    try {
+        const imagePrompt = getImagePrompt(message);
+
+        if (imagePrompt) {
+            typing.querySelector(".message-body").textContent =
+                "JaxGPT is creating your image...";
+
+            const response = await fetch(IMAGE_API_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ prompt: imagePrompt })
+            });
+
+            if (!response.ok) {
+                let errorData = {};
+                try { errorData = await response.json(); } catch (ignored) {}
+                throw new Error(errorData.error || "Image generation failed.");
+            }
+
+            const blob = await response.blob();
+
+            if (!blob.type.startsWith("image/")) {
+                throw new Error("The image service returned an invalid file.");
+            }
+
+            typing.querySelector(".message-body").textContent =
+                "Your image is ready!";
+
+            addGeneratedImage(blob, imagePrompt);
+
+            history.push({
+                role: "assistant",
+                content: "Generated an image of: " + imagePrompt +
+                    ". Download the image to keep a copy."
+            });
+
+            await saveCurrentChat();
+
+        } else {
+            const response = await fetch(API_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ messages: history })
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.error || "AI request failed.");
+            }
+
+            if (!data.reply) throw new Error("Empty AI response.");
+
+            renderMessageBody(
+                typing.querySelector(".message-body"),
+                data.reply,
+                "assistant"
+            );
+
+            history.push({ role: "assistant", content: data.reply });
+            await saveCurrentChat();
+        }
+
+    } catch (error) {
+        typing.querySelector(".message-body").textContent =
+            "Error: " + error.message;
+
+        history.pop();
+        await saveCurrentChat();
+
+    } finally {
+        busy = false;
+        sendButton.disabled = false;
+        promptBox.focus();
+        chat.scrollTop = chat.scrollHeight;
+    }
+}
+
+/* NEW CHAT */
+
+function showWelcome() {
+    chat.innerHTML = `
+        <div class="welcome" id="welcome">
+            <h1>Hey, I'm <span>JaxGPT.</span></h1>
+            <p>Your personal AI assistant. Ask me anything, and let's figure it out together.</p>
+        </div>
+    `;
+}
+
+function newChat() {
+    history = [];
+    currentChatId = null;
+    renderChatList();
+    showWelcome();
+}
+
+/* INPUT EVENTS */
+
+sendButton.addEventListener("click", sendMessage);
+promptBox.addEventListener("keydown", handleKey);
+
+promptBox.addEventListener("input", function() {
+    this.style.height = "auto";
+    this.style.height = Math.min(this.scrollHeight, 150) + "px";
+});
+
+/* START */
+
+checkLogin();
+</script>
+
+</body>
+</html>
