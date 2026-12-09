@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>JaxGPT</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://js.puter.com/v2/"></script>
 
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -146,7 +147,7 @@ textarea::placeholder{color:#85858f}
 <button class="suggestion-card" onclick="useSuggestion('Help me brainstorm a creative project')"><span>✦</span><b>Brainstorm ideas</b><small>Explore something new</small></button>
 <button class="suggestion-card" onclick="useSuggestion('Explain a difficult topic in simple terms')"><span>⌘</span><b>Learn something</b><small>Make complex topics simple</small></button>
 <button class="suggestion-card" onclick="useSuggestion('Write a clean, well-commented code example')"><span>{ }</span><b>Write code</b><small>Build and troubleshoot</small></button>
-<button class="suggestion-card" onclick="useSuggestion('Give me five creative image ideas')"><span>▧</span><b>Create something</b><small>Turn an idea into an image</small></button>
+<button class="suggestion-card" onclick="useSuggestion('Generate an image of a beautiful fantasy landscape')"><span>▧</span><b>Create something</b><small>Turn an idea into an image</small></button>
 </div>
 </div>
 </section>
@@ -170,11 +171,11 @@ const SUPABASE_URL = "https://xhpdqmfcfnhfjlimxlpw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_SYcw9qHsMgJ_Vgg9lM94Ug_yjuD2oNO";
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-/* AI NOW USES SUPABASE EDGE FUNCTIONS */
+/* AI CHAT USES SUPABASE EDGE FUNCTIONS */
 const EDGE_FUNCTION_NAME = "jaxgpt";
 
-/* IMAGE GENERATION STILL USES THE OLD CLOUDFLARE ENDPOINT */
-const IMAGE_API_URL = "https://jaxgpt-backend.swamink51.workers.dev/image";
+/* IMAGE GENERATION USES PUTER.JS */
+const IMAGE_MODEL = "gpt-image-1.5";
 
 let history = [];
 let busy = false;
@@ -545,6 +546,7 @@ const image=document.createElement("img");
 image.className="generated-image";
 image.src=imageUrl;
 image.alt=prompt||"Generated image";
+image.onerror=()=>{image.alt="This image link may have expired. Generate the image again to view it.";};
 const link=document.createElement("a");
 link.className="image-download";
 link.href=imageUrl;
@@ -572,21 +574,41 @@ if(match&&match[1]&&match[1].trim())return match[1].trim();
 return null;
 }
 
-function addGeneratedImage(blob,prompt){
+/* DISPLAY GENERATED IMAGE */
+function addGeneratedImage(imageUrl,prompt){
 const wrapper=addMessage("assistant","");
 const body=wrapper.querySelector(".message-body");
 body.textContent="Here's the image you asked for:";
-const imageUrl=URL.createObjectURL(blob);
 const image=document.createElement("img");
 image.className="generated-image";
 image.src=imageUrl;
 image.alt=prompt;
+image.onerror=()=>{image.alt="The generated image could not be loaded. Try generating it again.";};
 const download=document.createElement("a");
 download.className="image-download";
 download.href=imageUrl;
-download.download="jaxgpt-image."+(blob.type.includes("png")?"png":blob.type.includes("webp")?"webp":"jpg");
-download.textContent="Download image";
+download.target="_blank";
+download.rel="noopener";
+download.download="jaxgpt-image.png";
+download.textContent="Open / Download image";
 body.append(image,document.createElement("br"),download);
+}
+
+/* GENERATE IMAGE WITH PUTER */
+async function generateImage(prompt){
+if(!window.puter||!puter.ai||typeof puter.ai.txt2img!=="function"){
+throw new Error("Puter image generation did not load. Refresh the page and try again.");
+}
+
+const result=await puter.ai.txt2img(prompt,{
+model:IMAGE_MODEL
+});
+
+const imageUrl=result?.src||String(result||"");
+if(!imageUrl){
+throw new Error("Puter did not return an image. Please try again.");
+}
+return imageUrl;
 }
 
 /* SEND MESSAGE */
@@ -613,26 +635,23 @@ try{
 const imagePrompt=getImagePrompt(message);
 
 if(imagePrompt){
-typing.querySelector(".message-body").textContent="JaxGPT is creating your image...";
-const response=await fetch(IMAGE_API_URL,{
-method:"POST",
-headers:{"Content-Type":"application/json"},
-body:JSON.stringify({prompt:imagePrompt})
+typing.querySelector(".message-body").textContent="JaxGPT is creating your image. This may take a little while...";
+
+const imageUrl=await generateImage(imagePrompt);
+
+typing.remove();
+addGeneratedImage(imageUrl,imagePrompt);
+
+history.push({
+role:"assistant",
+content:"Generated an image of: "+imagePrompt,
+imageUrl:imageUrl,
+prompt:imagePrompt
 });
-if(!response.ok){
-let errorData={};
-try{errorData=await response.json()}catch(ignored){}
-throw new Error(errorData.error||"Image generation failed. The image service may be blocked.");
-}
-const blob=await response.blob();
-if(!blob.type.startsWith("image/"))throw new Error("The image service returned an invalid file.");
-typing.querySelector(".message-body").textContent="Your image is ready!";
-addGeneratedImage(blob,imagePrompt);
-history.push({role:"assistant",content:"Generated an image of: "+imagePrompt+". Download the image to keep a copy."});
 await saveCurrentChat();
 
 }else{
-/* NEW: CALL THE SUPABASE EDGE FUNCTION */
+/* CALL THE SUPABASE EDGE FUNCTION */
 const {data,error}=await supabaseClient.functions.invoke(EDGE_FUNCTION_NAME,{
 body:{messages:history}
 });
@@ -659,7 +678,6 @@ speakResponse(data.reply);
 }catch(error){
 console.error("JaxGPT request failed:",error);
 typing.querySelector(".message-body").textContent="Error: "+error.message;
-history.pop();
 await saveCurrentChat();
 }finally{
 busy=false;
@@ -679,7 +697,7 @@ chat.innerHTML=`
 <button class="suggestion-card" onclick="useSuggestion('Help me brainstorm a creative project')"><span>✦</span><b>Brainstorm ideas</b><small>Explore something new</small></button>
 <button class="suggestion-card" onclick="useSuggestion('Explain a difficult topic in simple terms')"><span>⌘</span><b>Learn something</b><small>Make complex topics simple</small></button>
 <button class="suggestion-card" onclick="useSuggestion('Write a clean, well-commented code example')"><span>{ }</span><b>Write code</b><small>Build and troubleshoot</small></button>
-<button class="suggestion-card" onclick="useSuggestion('Give me five creative image ideas')"><span>▧</span><b>Create something</b><small>Turn an idea into an image</small></button>
+<button class="suggestion-card" onclick="useSuggestion('Generate an image of a beautiful fantasy landscape')"><span>▧</span><b>Create something</b><small>Turn an idea into an image</small></button>
 </div>
 </div>`;
 }
