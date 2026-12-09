@@ -5,12 +5,119 @@ const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const CLOUDFLARE_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
 const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
 
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const JAXGPT_ADMIN_EMAIL = process.env.JAXGPT_ADMIN_EMAIL;
+
 const PORT = process.env.PORT || 10000;
+
+async function supabaseAuthRequest(path, options = {}) {
+    if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+        throw new Error("Supabase admin configuration is missing from Render.");
+    }
+
+    const response = await fetch(
+        `${SUPABASE_URL}/auth/v1${path}`,
+        {
+            ...options,
+            headers: {
+                "apikey": SUPABASE_SECRET_KEY,
+                "Content-Type": "application/json",
+                ...(options.headers || {})
+            }
+        }
+    );
+
+    const text = await response.text();
+    let data = {};
+
+    try {
+        data = text ? JSON.parse(text) : {};
+    } catch {
+        data = {};
+    }
+
+    if (!response.ok) {
+        throw new Error(
+            data.msg ||
+            data.message ||
+            data.error_description ||
+            data.error ||
+            "Supabase request failed."
+        );
+    }
+
+    return data;
+}
+
+async function verifyAdmin(req) {
+    const authorization = req.headers.authorization || "";
+    const token = authorization.startsWith("Bearer ")
+        ? authorization.slice(7)
+        : "";
+
+    if (!token) {
+        return {
+            error: "You must sign in first.",
+            status: 401
+        };
+    }
+
+    if (!JAXGPT_ADMIN_EMAIL) {
+        return {
+            error: "Admin email is not configured in Render.",
+            status: 500
+        };
+    }
+
+    const user = await supabaseAuthRequest("/user", {
+        headers: {
+            "Authorization": `Bearer ${token}`
+        }
+    });
+
+    if (
+        !user.email ||
+        user.email.toLowerCase() !== JAXGPT_ADMIN_EMAIL.toLowerCase()
+    ) {
+        return {
+            error: "You are not authorized to use the admin panel.",
+            status: 403
+        };
+    }
+
+    return { user };
+}
+
+async function getAllUsers() {
+    const users = [];
+
+    for (let page = 1; page <= 100; page++) {
+        const result = await supabaseAuthRequest(
+            `/admin/users?page=${page}&per_page=100`
+        );
+
+        const batch = result.users || [];
+        users.push(...batch);
+
+        if (batch.length < 100) {
+            break;
+        }
+    }
+
+    return users;
+}
 
 const server = http.createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader(
+        "Access-Control-Allow-Methods",
+        "GET, POST, OPTIONS"
+    );
+    res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization, apikey"
+    );
 
     if (req.method === "OPTIONS") {
         res.writeHead(204);
@@ -19,8 +126,10 @@ const server = http.createServer(async (req, res) => {
 
     function sendJson(status, data) {
         res.writeHead(status, {
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
         });
+
         res.end(JSON.stringify(data));
     }
 
@@ -41,11 +150,106 @@ const server = http.createServer(async (req, res) => {
     try {
 
         // =====================================
+        // ADMIN: LIST USERS
+        // =====================================
+
+        if (req.method === "GET" && req.url === "/admin/users") {
+            const auth = await verifyAdmin(req);
+
+            if (auth.error) {
+                return sendJson(auth.status, {
+                    error: auth.error
+                });
+            }
+
+            const users = await getAllUsers();
+
+            return sendJson(200, {
+                users: users.map(user => ({
+                    id: user.id,
+                    email: user.email,
+                    plan: user.app_metadata?.jaxgpt_plan || "free",
+                    created_at: user.created_at
+                }))
+            });
+        }
+
+        // =====================================
+        // ADMIN: CHANGE MEMBERSHIP
+        // =====================================
+
+        if (req.method === "POST" && req.url === "/admin/set-plan") {
+            const auth = await verifyAdmin(req);
+
+            if (auth.error) {
+                return sendJson(auth.status, {
+                    error: auth.error
+                });
+            }
+
+            const body = await readBody(10000);
+
+            const email =
+                typeof body.email === "string"
+                    ? body.email.trim().toLowerCase()
+                    : "";
+
+            const plan = body.plan;
+
+            if (!email || email.length > 254 || !email.includes("@")) {
+                return sendJson(400, {
+                    error: "Enter a valid email address."
+                });
+            }
+
+            if (!["free", "pro", "premium"].includes(plan)) {
+                return sendJson(400, {
+                    error: "Choose Free, Pro, or Premium."
+                });
+            }
+
+            const users = await getAllUsers();
+
+            const targetUser = users.find(
+                user => user.email?.toLowerCase() === email
+            );
+
+            if (!targetUser) {
+                return sendJson(404, {
+                    error: "No registered JaxGPT account was found with that email."
+                });
+            }
+
+            const existingMetadata = targetUser.app_metadata || {};
+
+            const updatedUser = await supabaseAuthRequest(
+                `/admin/users/${targetUser.id}`,
+                {
+                    method: "PUT",
+                    body: JSON.stringify({
+                        app_metadata: {
+                            ...existingMetadata,
+                            jaxgpt_plan: plan
+                        }
+                    })
+                }
+            );
+
+            return sendJson(200, {
+                success: true,
+                message: `Membership updated to ${plan.toUpperCase()}.`,
+                user: {
+                    email: updatedUser.email,
+                    plan: updatedUser.app_metadata?.jaxgpt_plan || plan
+                }
+            });
+        }
+
+        // =====================================
         // IMAGE GENERATION WITH CLOUDFLARE
         // =====================================
 
         if (req.method === "POST" && req.url === "/image") {
-
             if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
                 return sendJson(500, {
                     error: "Cloudflare API token or Account ID is missing from Render."
@@ -109,16 +313,13 @@ const server = http.createServer(async (req, res) => {
             let imageBuffer;
             let imageType = "image/png";
 
-            // Some API responses return the image directly.
             if (contentType.startsWith("image/")) {
-
                 const arrayBuffer = await response.arrayBuffer();
+
                 imageBuffer = Buffer.from(arrayBuffer);
                 imageType = contentType.split(";")[0];
 
             } else {
-
-                // Other responses return base64 inside JSON.
                 const result = await response.json();
 
                 const base64Image =
@@ -185,7 +386,6 @@ const server = http.createServer(async (req, res) => {
         }
 
         const validMessages = messages.slice(-30).map(msg => {
-
             if (
                 !["user", "assistant"].includes(msg.role) ||
                 typeof msg.content !== "string"
@@ -248,7 +448,6 @@ const server = http.createServer(async (req, res) => {
         });
 
     } catch (error) {
-
         console.error(error);
 
         return sendJson(500, {
