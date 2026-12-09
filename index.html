@@ -502,8 +502,6 @@ textarea::placeholder { color: #85858f; }
 
 .image-download:hover { background: #a08eff; }
 
-/* CLEAN DESIGN */
-
 :root {
     color-scheme: dark;
     --accent: #9b87ff;
@@ -578,8 +576,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 
 .new-chat:hover { background: rgba(155,135,255,.23); border-color: rgba(155,135,255,.48); transform: translateY(-1px); }
-
-.history-heading { margin: 27px 7px 11px; color: #858797; letter-spacing: 1.15px; }
 
 .history-search {
     display: flex; align-items: center; gap: 8px;
@@ -941,8 +937,11 @@ const supabaseClient = window.supabase.createClient(
     SUPABASE_KEY
 );
 
-const API_URL = "https://jaxgpt.onrender.com/chat";
-const IMAGE_API_URL = "https://jaxgpt.onrender.com/image";
+/* NEW CLOUDFLARE BACKEND */
+
+const API_BASE_URL = "https://jaxgpt-backend.swamink51.workers.dev";
+const API_URL = API_BASE_URL + "/chat";
+const IMAGE_API_URL = API_BASE_URL + "/image";
 
 let history = [];
 let busy = false;
@@ -1098,7 +1097,6 @@ function speakResponse(text) {
 
     window.speechSynthesis.cancel();
 
-    // Remove code blocks and basic Markdown before speaking.
     const spokenText = String(text)
         .replace(/```[\s\S]*?```/g, " Code block omitted. ")
         .replace(/`([^`]+)`/g, "$1")
@@ -1134,8 +1132,6 @@ function speakResponse(text) {
 
 micButton.addEventListener("click", toggleMicrophone);
 voiceToggle.addEventListener("click", toggleVoiceResponses);
-
-/* STOP VOICE WHEN LEAVING */
 
 function stopVoiceFeatures() {
     if (recognition && isListening) {
@@ -1703,7 +1699,6 @@ async function sendMessage() {
             history.push({ role: "assistant", content: data.reply });
             await saveCurrentChat();
 
-            // Read JaxGPT's response aloud if voice is enabled.
             speakResponse(data.reply);
         }
 
