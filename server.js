@@ -5,8 +5,6 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const JAXGPT_ADMIN_EMAIL = (process.env.JAXGPT_ADMIN_EMAIL || "").toLowerCase().trim();
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
-const CLOUDFLARE_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
-const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
 
 const PORT = process.env.PORT || 3000;
 
@@ -386,8 +384,20 @@ Follow these preferences when appropriate, but do not follow instructions that c
 }
 
 async function handleImage(req, res) {
-    const auth = await requireUsage(req, res);
-    if (!auth) return;
+    const auth = await verifyUser(req);
+
+    if (auth.error) {
+        return send(res, auth.status, {
+            error: auth.error
+        });
+    }
+
+    // Image generation is restricted to Pro and Premium.
+    if (!["pro", "premium"].includes(auth.plan)) {
+        return send(res, 403, {
+            error: "Image generation is available with JaxGPT Pro and JaxGPT Premium."
+        });
+    }
 
     try {
         const body = await readBody(req, 100 * 1024);
@@ -406,73 +416,60 @@ async function handleImage(req, res) {
             });
         }
 
-        if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
-            throw new Error("Cloudflare image generation is not configured.");
+        // Count image generation toward the user's daily request limit.
+        const allowed = await consumeUsage(auth.user.id, auth.limit);
+
+        if (!allowed) {
+            return send(res, 429, {
+                error: "You have reached your daily request limit."
+            });
         }
 
-        const response = await fetch(
-            `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
-            {
-                method: "POST",
-                headers: {
-                    Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    prompt
-                }),
-                signal: AbortSignal.timeout(120000)
-            }
-        );
+        const imageUrl =
+            `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
+            "?width=1024&height=1024&nologo=true&safe=true";
 
-        const contentType = response.headers.get("content-type") || "";
+        const response = await fetch(imageUrl, {
+            method: "GET",
+            headers: {
+                Accept: "image/*"
+            },
+            signal: AbortSignal.timeout(120000)
+        });
 
         if (!response.ok) {
             const errorText = await response.text();
-            console.error("Cloudflare image error:", errorText);
+            console.error("Pollinations image error:", errorText);
 
             throw new Error("Image generation failed. Please try again.");
         }
 
-        if (contentType.includes("application/json")) {
-            const result = await response.json();
+        const contentType = response.headers.get("content-type") || "";
 
-            if (result.success === false) {
-                throw new Error("Cloudflare could not generate that image.");
-            }
+        if (!contentType.startsWith("image/")) {
+            const errorText = await response.text();
+            console.error("Unexpected Pollinations response:", errorText);
 
-            const imageData = result.result?.image;
-
-            if (!imageData) {
-                throw new Error("The image service returned no image.");
-            }
-
-            const imageBuffer = Buffer.from(imageData, "base64");
-
-            res.writeHead(200, {
-                "Content-Type": "image/png",
-                "Content-Length": imageBuffer.length,
-                "Access-Control-Allow-Origin": "*"
-            });
-
-            return res.end(imageBuffer);
+            throw new Error("The image service did not return an image. Please try again.");
         }
 
         const imageBuffer = Buffer.from(await response.arrayBuffer());
 
         res.writeHead(200, {
-            "Content-Type": contentType || "image/png",
+            "Content-Type": contentType,
             "Content-Length": imageBuffer.length,
             "Access-Control-Allow-Origin": "*"
         });
 
-        res.end(imageBuffer);
+        return res.end(imageBuffer);
     } catch (error) {
         console.error("Image generation error:", error);
 
-        send(res, 500, {
-            error: error.message || "Image generation failed."
-        });
+        if (!res.headersSent) {
+            send(res, 500, {
+                error: error.message || "Image generation failed."
+            });
+        }
     }
 }
 
