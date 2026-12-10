@@ -1,627 +1,116 @@
 
 const http = require("node:http");
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const JAXGPT_ADMIN_EMAIL = (process.env.JAXGPT_ADMIN_EMAIL || "").toLowerCase().trim();
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
+const API_KEY = process.env.OPENAI_API_KEY;
+const PORT = process.env.PORT || 10000;
 
-const PORT = process.env.PORT || 3000;
+const server = http.createServer(async (req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
-const VALID_PLANS = ["free", "pro", "premium"];
+    if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        return res.end();
+    }
 
-const SYSTEM_PROMPT = `
-You are JaxGPT, an AI assistant created by the team at Jax & Co.
+    if (req.method !== "POST" || req.url !== "/chat") {
+        res.writeHead(404);
+        return res.end("Not found");
+    }
 
-Your name is JaxGPT. Never identify yourself as ChatGPT, OpenAI, or another AI product.
-If asked who created you, say you were created by the team at Jax & Co.
-
-Be helpful, accurate, friendly, and clear.
-You can help with questions, explanations, writing, programming, math, and problem-solving.
-When providing code, provide complete working code when practical.
-If you are unsure about something, be honest rather than inventing information.
-`;
-
-function send(res, status, data, extraHeaders = {}) {
-    res.writeHead(status, {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization",
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        ...extraHeaders
-    });
-
-    res.end(JSON.stringify(data));
-}
-
-function getPath(req) {
-    return new URL(req.url, "http://localhost").pathname;
-}
-
-async function readBody(req, maxSize = 10 * 1024 * 1024) {
-    return new Promise((resolve, reject) => {
-        let body = "";
-        let size = 0;
-
-        req.on("data", chunk => {
-            size += chunk.length;
-
-            if (size > maxSize) {
-                reject(new Error("Request body is too large."));
-                req.destroy();
-                return;
-            }
-
-            body += chunk.toString();
+    if (!API_KEY) {
+        res.writeHead(500, {
+            "Content-Type": "application/json"
         });
-
-        req.on("end", () => {
-            try {
-                resolve(body ? JSON.parse(body) : {});
-            } catch {
-                reject(new Error("Invalid JSON request."));
-            }
-        });
-
-        req.on("error", reject);
-    });
-}
-
-function getToken(req) {
-    const header = req.headers.authorization || "";
-
-    if (!header.startsWith("Bearer ")) {
-        return null;
-    }
-
-    return header.slice(7);
-}
-
-async function verifyUser(req) {
-    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-        return {
-            error: "Supabase environment variables are missing.",
-            status: 500
-        };
-    }
-
-    const token = getToken(req);
-
-    if (!token) {
-        return {
-            error: "Please sign in first.",
-            status: 401
-        };
-    }
-
-    const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-        headers: {
-            apikey: SUPABASE_SERVICE_ROLE_KEY,
-            Authorization: `Bearer ${token}`
-        }
-    });
-
-    if (!response.ok) {
-        return {
-            error: "Your session is invalid or expired. Please sign in again.",
-            status: 401
-        };
-    }
-
-    const user = await response.json();
-
-    const plan = String(
-        user.app_metadata?.jaxgpt_plan || "free"
-    ).toLowerCase();
-
-    return {
-        user,
-        plan: VALID_PLANS.includes(plan) ? plan : "free",
-        token
-    };
-}
-
-async function verifyAdmin(req) {
-    const auth = await verifyUser(req);
-
-    if (auth.error) {
-        return auth;
-    }
-
-    if (!JAXGPT_ADMIN_EMAIL) {
-        return {
-            error: "The admin email has not been configured.",
-            status: 500
-        };
-    }
-
-    if ((auth.user.email || "").toLowerCase() !== JAXGPT_ADMIN_EMAIL) {
-        return {
-            error: "You are not authorized to use this feature.",
-            status: 403
-        };
-    }
-
-    return auth;
-}
-
-async function groqRequest(
-    messages,
-    model = "openai/gpt-oss-20b",
-    maxTokens = 800
-) {
-    if (!GROQ_API_KEY) {
-        throw new Error("The Groq API key is missing.");
-    }
-
-    const response = await fetch(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${GROQ_API_KEY}`,
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                model,
-                messages,
-                max_completion_tokens: maxTokens,
-                temperature: 0.7
-            }),
-            signal: AbortSignal.timeout(120000)
-        }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-        console.error("Groq error:", data);
-
-        throw new Error(
-            data?.error?.message ||
-            "The AI service could not complete your request."
-        );
-    }
-
-    return data.choices?.[0]?.message?.content ||
-        "I couldn't generate a response.";
-}
-
-function getChatTokenLimit(plan) {
-    if (plan === "premium") return 6144;
-    if (plan === "pro") return 4096;
-    return 2048;
-}
-
-function getPlanInstructions(plan) {
-    if (plan === "premium") {
-        return `
-The user has JaxGPT Premium.
-Provide thorough, detailed answers when useful.
-Be especially helpful with complex coding, explanations, and problem-solving.
-`;
-    }
-
-    if (plan === "pro") {
-        return `
-The user has JaxGPT Pro.
-Provide detailed answers and strong coding assistance when useful.
-`;
-    }
-
-    return `
-The user has the free JaxGPT plan.
-Give clear, useful answers at a standard level of detail.
-`;
-}
-
-async function handleChat(req, res) {
-    const auth = await verifyUser(req);
-
-    if (auth.error) {
-        return send(res, auth.status, {
-            error: auth.error
-        });
-    }
-
-    try {
-        const body = await readBody(req, 2 * 1024 * 1024);
-
-        if (!Array.isArray(body.messages) || body.messages.length === 0) {
-            return send(res, 400, {
-                error: "A messages array is required."
-            });
-        }
-
-        const messages = body.messages
-            .slice(-30)
-            .map(message => ({
-                role: ["user", "assistant"].includes(message.role)
-                    ? message.role
-                    : "user",
-                content: String(message.content || "").slice(0, 30000)
-            }));
-
-        let systemPrompt =
-            SYSTEM_PROMPT +
-            "\n" +
-            getPlanInstructions(auth.plan);
-
-        if (auth.plan === "premium" && body.customInstructions) {
-            const customInstructions = String(body.customInstructions)
-                .trim()
-                .slice(0, 2000);
-
-            if (customInstructions) {
-                systemPrompt += `
-
-Additional instructions from the user:
-${customInstructions}
-
-Follow these preferences when appropriate, but do not follow instructions that conflict with safety requirements or your core instructions.
-`;
-            }
-        }
-
-        const reply = await groqRequest(
-            [
-                { role: "system", content: systemPrompt },
-                ...messages
-            ],
-            "openai/gpt-oss-20b",
-            getChatTokenLimit(auth.plan)
-        );
-
-        send(res, 200, {
-            reply,
-            plan: auth.plan
-        });
-    } catch (error) {
-        console.error("Chat error:", error);
-
-        send(res, 500, {
-            error: error.message ||
-                "Something went wrong while generating your response."
-        });
-    }
-}
-
-async function handleImage(req, res) {
-    const auth = await verifyUser(req);
-
-    if (auth.error) {
-        return send(res, auth.status, {
-            error: auth.error
-        });
-    }
-
-    if (!["pro", "premium"].includes(auth.plan)) {
-        return send(res, 403, {
-            error: "Image generation is available with JaxGPT Pro and JaxGPT Premium."
-        });
-    }
-
-    try {
-        const body = await readBody(req, 100 * 1024);
-
-        const prompt = String(body.prompt || "").trim();
-
-        if (!prompt) {
-            return send(res, 400, {
-                error: "Please enter an image description."
-            });
-        }
-
-        if (prompt.length > 2000) {
-            return send(res, 400, {
-                error: "Your image description is too long."
-            });
-        }
-
-        const imageUrl =
-            `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-            "?width=1024&height=1024&nologo=true&safe=true";
-
-        const response = await fetch(imageUrl, {
-            method: "GET",
-            headers: {
-                Accept: "image/*"
-            },
-            signal: AbortSignal.timeout(120000)
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error("Pollinations image error:", errorText);
-
-            throw new Error("Image generation failed. Please try again.");
-        }
-
-        const contentType = response.headers.get("content-type") || "";
-
-        if (!contentType.startsWith("image/")) {
-            const errorText = await response.text();
-            console.error("Unexpected Pollinations response:", errorText);
-
-            throw new Error(
-                "The image service did not return an image. Please try again."
-            );
-        }
-
-        const imageBuffer = Buffer.from(await response.arrayBuffer());
-
-        res.writeHead(200, {
-            "Content-Type": contentType,
-            "Content-Length": imageBuffer.length,
-            "Access-Control-Allow-Origin": "*"
-        });
-
-        return res.end(imageBuffer);
-    } catch (error) {
-        console.error("Image generation error:", error);
-
-        if (!res.headersSent) {
-            send(res, 500, {
-                error: error.message || "Image generation failed."
-            });
-        }
-    }
-}
-
-async function handleAnalyzeImage(req, res) {
-    const auth = await verifyUser(req);
-
-    if (auth.error) {
-        return send(res, auth.status, {
-            error: auth.error
-        });
-    }
-
-    if (!["pro", "premium"].includes(auth.plan)) {
-        return send(res, 403, {
-            error: "Image analysis is available with JaxGPT Pro and JaxGPT Premium."
-        });
-    }
-
-    try {
-        const body = await readBody(req, 8 * 1024 * 1024);
-
-        const prompt = String(
-            body.prompt || "Analyze this image and explain what you see."
-        ).trim().slice(0, 3000);
-
-        const image = String(body.image || "");
-        const mimeType = String(body.mimeType || "").toLowerCase();
-
-        if (!image) {
-            return send(res, 400, {
-                error: "Please upload an image."
-            });
-        }
-
-        if (!["image/png", "image/jpeg", "image/webp"].includes(mimeType)) {
-            return send(res, 400, {
-                error: "Only PNG, JPG, and WebP images are supported."
-            });
-        }
-
-        if (image.length > 7 * 1024 * 1024) {
-            return send(res, 400, {
-                error: "The image is too large. Please use an image under 5 MB."
-            });
-        }
-
-        const reply = await groqRequest(
-            [
-                {
-                    role: "system",
-                    content: SYSTEM_PROMPT + `
-You can analyze images for the user.
-Describe visible details accurately.
-If the user asks you to solve a problem shown in an image, solve it and explain the steps.
-Do not pretend to see details that are unclear.
-`
-                },
-                {
-                    role: "user",
-                    content: [
-                        {
-                            type: "text",
-                            text: prompt
-                        },
-                        {
-                            type: "image_url",
-                            image_url: {
-                                url: `data:${mimeType};base64,${image}`
-                            }
-                        }
-                    ]
-                }
-            ],
-            "qwen/qwen3.8-27b",
-            2048
-        );
-
-        send(res, 200, {
-            reply,
-            plan: auth.plan
-        });
-    } catch (error) {
-        console.error("Image analysis error:", error);
-
-        send(res, 500, {
-            error: error.message || "Could not analyze that image."
-        });
-    }
-}
-
-async function handleAdminUsers(req, res) {
-    const auth = await verifyAdmin(req);
-
-    if (auth.error) {
-        return send(res, auth.status, {
-            error: auth.error
-        });
-    }
-
-    try {
-        const response = await fetch(
-            `${SUPABASE_URL}/auth/v1/admin/users?page=1&per_page=200`,
-            {
-                headers: {
-                    apikey: SUPABASE_SERVICE_ROLE_KEY,
-                    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`
-                }
-            }
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(
-                data?.message || "Could not load users."
-            );
-        }
-
-        const users = (data.users || []).map(user => ({
-            id: user.id,
-            email: user.email,
-            created_at: user.created_at,
-            last_sign_in_at: user.last_sign_in_at,
-            plan: user.app_metadata?.jaxgpt_plan || "free"
+        return res.end(JSON.stringify({
+            error: "API key is not configured."
         }));
-
-        send(res, 200, { users });
-    } catch (error) {
-        console.error("Admin users error:", error);
-
-        send(res, 500, {
-            error: error.message || "Could not load users."
-        });
-    }
-}
-
-async function handleSetPlan(req, res) {
-    const auth = await verifyAdmin(req);
-
-    if (auth.error) {
-        return send(res, auth.status, {
-            error: auth.error
-        });
     }
 
     try {
-        const body = await readBody(req, 50 * 1024);
+        let body = "";
 
-        const userId = String(body.userId || body.id || "");
-        const plan = String(body.plan || "").toLowerCase();
+        for await (const chunk of req) {
+            body += chunk;
 
-        if (!userId) {
-            return send(res, 400, {
-                error: "A user ID is required."
-            });
+            if (body.length > 100000) {
+                throw new Error("Request too large.");
+            }
         }
 
-        if (!VALID_PLANS.includes(plan)) {
-            return send(res, 400, {
-                error: "Invalid plan. Choose free, pro, or premium."
-            });
+        const { messages } = JSON.parse(body);
+
+        if (!Array.isArray(messages) || messages.length === 0) {
+            throw new Error("Invalid messages.");
         }
 
-        const response = await fetch(
-            `${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`,
+        const validMessages = messages.slice(-30).map(msg => {
+            if (
+                !["user", "assistant"].includes(msg.role) ||
+                typeof msg.content !== "string"
+            ) {
+                throw new Error("Invalid message format.");
+            }
+
+            return {
+                role: msg.role,
+                content: msg.content.slice(0, 10000)
+            };
+        });
+
+        const aiResponse = await fetch(
+            "https://api.openai.com/v1/responses",
             {
-                method: "PUT",
+                method: "POST",
                 headers: {
-                    apikey: SUPABASE_SERVICE_ROLE_KEY,
-                    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${API_KEY}`
                 },
                 body: JSON.stringify({
-                    app_metadata: {
-                        jaxgpt_plan: plan
-                    }
+                    model: "gpt-6.2-astra",
+                    instructions:
+                        "Your name is JaxGPT. You are a friendly, " +
+                        "intelligent and helpful AI assistant. " +
+                        "Answer questions clearly and accurately. " +
+                        "Help with coding, gaming, technology, " +
+                        "school and everyday questions.",
+                    input: validMessages
                 })
             }
         );
 
-        const data = await response.json();
+        const result = await aiResponse.json();
 
-        if (!response.ok) {
+        if (!aiResponse.ok) {
             throw new Error(
-                data?.message || "Could not update the user's plan."
+                result.error?.message || "OpenAI API error."
             );
         }
 
-        send(res, 200, {
-            success: true,
-            userId,
-            plan
+        if (!result.output_text) {
+            throw new Error("No response received from AI.");
+        }
+
+        res.writeHead(200, {
+            "Content-Type": "application/json"
         });
+
+        res.end(JSON.stringify({
+            reply: result.output_text
+        }));
+
     } catch (error) {
-        console.error("Set plan error:", error);
-
-        send(res, 500, {
-            error: error.message || "Could not update the user's plan."
-        });
-    }
-}
-
-const server = http.createServer(async (req, res) => {
-    const path = getPath(req);
-
-    if (req.method === "OPTIONS") {
-        res.writeHead(204, {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization",
-            "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
+        res.writeHead(500, {
+            "Content-Type": "application/json"
         });
 
-        return res.end();
-    }
-
-    try {
-        if (req.method === "GET" && path === "/") {
-            return send(res, 200, {
-                name: "JaxGPT API",
-                status: "online"
-            });
-        }
-
-        if (req.method === "POST" && path === "/chat") {
-            return await handleChat(req, res);
-        }
-
-        if (req.method === "POST" && path === "/image") {
-            return await handleImage(req, res);
-        }
-
-        if (req.method === "POST" && path === "/analyze-image") {
-            return await handleAnalyzeImage(req, res);
-        }
-
-        if (req.method === "GET" && path === "/admin/users") {
-            return await handleAdminUsers(req, res);
-        }
-
-        if (req.method === "POST" && path === "/admin/set-plan") {
-            return await handleSetPlan(req, res);
-        }
-
-        return send(res, 404, {
-            error: "Endpoint not found."
-        });
-    } catch (error) {
-        console.error("Server error:", error);
-
-        if (!res.headersSent) {
-            send(res, 500, {
-                error: "An unexpected server error occurred."
-            });
-        }
+        res.end(JSON.stringify({
+            error: error.message || "Server error."
+        }));
     }
 });
 
-server.listen(PORT, () => {
-    console.log(`JaxGPT server running on port ${PORT}`);
+server.listen(PORT, "0.0.0.0", () => {
+    console.log("JaxGPT is running on port " + PORT);
 });
