@@ -561,15 +561,35 @@ submitButton.textContent=isSignUp?"Create Account":"Sign In";
 }
 });
 
+/* FIX: FETCH THE CURRENT USER DIRECTLY FROM SUPABASE.
+   This retrieves fresh app_metadata after an admin changes a plan. */
 async function showApp(user){
-if(currentUser&&currentUser.id===user.id&&app.style.display!=="none")return;
-currentUser=user;
-currentPlan=["free","pro","premium"].includes(user.app_metadata?.jaxgpt_plan)
-?user.app_metadata.jaxgpt_plan:"free";
+const {data,error}=await supabaseClient.auth.getUser();
+
+if(error)throw error;
+
+const freshUser=data.user||user;
+
+if(!freshUser){
+throw new Error("Could not load your account. Please sign in again.");
+}
+
+currentUser=freshUser;
+
+const storedPlan=String(
+freshUser.app_metadata?.jaxgpt_plan||"free"
+).toLowerCase();
+
+currentPlan=["free","pro","premium"].includes(storedPlan)
+?storedPlan:"free";
+
 updateBranding();
+
+document.getElementById("accountEmail").textContent=freshUser.email||"Signed in";
+
 authScreen.style.display="none";
 app.style.display="flex";
-document.getElementById("accountEmail").textContent=user.email||"Signed in";
+
 await loadSavedChats();
 }
 
@@ -590,11 +610,15 @@ updateBranding();
 async function checkLogin(){
 const {data,error}=await supabaseClient.auth.getSession();
 if(error){authMessage.textContent=error.message;return}
-if(data.session)await showApp(data.session.user);
+if(data.session){
+try{
+await showApp(data.session.user);
+}catch(refreshError){
+console.error("Could not refresh account information:",refreshError);
+authMessage.textContent="Could not load your account. Please sign in again.";
 }
-supabaseClient.auth.onAuthStateChange((event,session)=>{
-if(event==="SIGNED_IN"&&session)showApp(session.user);
-});
+}
+}
 
 /* SAVED CHATS */
 function renderChatList(){
@@ -803,6 +827,9 @@ return null;
 }
 
 async function generateImage(prompt){
+if(!["pro","premium"].includes(currentPlan)){
+throw new Error("Image generation is available with JaxGPT Pro and JaxGPT Premium.");
+}
 const response=await apiRequest("/image",{prompt});
 const blob=await response.blob();
 if(!blob.type.startsWith("image/"))throw new Error("The image service returned an invalid image.");
@@ -854,6 +881,9 @@ clearSelectedDocument();
 const imagePrompt=getImagePrompt(message);
 
 if(imagePrompt){
+if(!["pro","premium"].includes(currentPlan)){
+throw new Error("Image generation is available with JaxGPT Pro and JaxGPT Premium.");
+}
 typing.querySelector(".message-body").textContent="JaxGPT is creating your image. This may take a little while...";
 const blob=await generateImage(imagePrompt);
 const imageUrl=URL.createObjectURL(blob);
