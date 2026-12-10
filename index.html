@@ -6,7 +6,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>JaxGPT</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://js.puter.com/v2/"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{color-scheme:dark;--accent:#9b87ff;--line:rgba(255,255,255,.085)}
@@ -43,6 +42,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .sidebar-bottom{margin-top:auto;color:#858797;font-size:12px;line-height:1.6}
 .account{border-top:1px solid var(--line);padding-top:15px;margin-top:15px;overflow-wrap:anywhere}
 .account button{background:#252631;border:1px solid #393a48;color:white;padding:9px 12px;border-radius:9px;margin-top:10px}
+.plan-label{display:inline-block;margin-top:8px;padding:5px 9px;border-radius:7px;background:rgba(155,135,255,.13);color:#b9aaff;font-size:11px;font-weight:bold}
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
 .topbar{height:68px;min-height:68px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 30px;justify-content:space-between;background:rgba(16,17,22,.78);font-weight:bold}
 .topbar>span{font-size:15px}
@@ -71,12 +71,20 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .input-box:focus-within{border-color:rgba(155,135,255,.75)}
 textarea{flex:1;background:transparent;border:0;outline:0;resize:none;color:white;font-size:15px;padding:10px 11px;max-height:150px;min-width:0;line-height:1.5}
 textarea::placeholder{color:#85858f}
-.send,.voice-button{width:42px;height:42px;min-width:42px;border-radius:12px}
+.send,.voice-button,.attach-button{width:42px;height:42px;min-width:42px;border-radius:12px}
 .send{border:0;background:linear-gradient(145deg,#a08cff,#765de9);color:white;font-size:20px}
 .send:disabled{opacity:.5}
-.voice-button{border:1px solid #414252;background:#252631;color:#ddd;font-size:18px}
+.voice-button,.attach-button{border:1px solid #414252;background:#252631;color:#ddd;font-size:18px}
 .voice-button.active{background:linear-gradient(145deg,#765de9,#563eaa);border-color:#a08cff}
 .voice-button:disabled{opacity:.35;cursor:not-allowed}
+.attach-button{display:none}
+.attach-button.visible{display:block}
+#imageInput{display:none}
+.image-preview{display:none;max-width:820px;margin:0 auto 10px;padding:10px;background:#20212b;border:1px solid #414252;border-radius:12px;align-items:center;gap:12px}
+.image-preview.visible{display:flex}
+.image-preview img{width:58px;height:58px;object-fit:cover;border-radius:8px}
+.image-preview span{flex:1;font-size:12px;color:#ccc;overflow-wrap:anywhere}
+.image-preview button{background:transparent;border:0;color:#ff9999;font-size:20px}
 .voice-status{max-width:780px;margin:9px auto 0;min-height:15px;text-align:center;font-size:11px;color:#a394ff}
 .disclaimer{color:#737584;font-size:10px;text-align:center;margin-top:8px}
 .code-block{margin:12px 0;background:#111218;border:1px solid #414252;border-radius:12px;overflow:hidden}
@@ -85,7 +93,7 @@ textarea::placeholder{color:#85858f}
 .code-block pre{margin:0;padding:14px;overflow-x:auto;color:#e8e8ef;font:13px/1.6 Consolas,monospace;white-space:pre}
 .generated-image{display:block;width:100%;max-width:560px;height:auto;border-radius:14px;border:1px solid #393a43;margin-top:10px}
 .image-download{display:inline-block;margin-top:10px;padding:9px 13px;border-radius:9px;background:linear-gradient(135deg,#9b87ff,#755ce8);color:white;text-decoration:none;font-size:13px;font-weight:bold}
-@media(max-width:650px){.sidebar{width:185px;min-width:185px;padding:13px 10px}.logo{font-size:22px;margin-bottom:20px}.topbar{padding:0 13px}.chat{padding:25px 13px}.welcome h1{font-size:31px}.suggestion-grid{grid-template-columns:1fr;gap:8px;margin-top:22px}.suggestion-card{min-height:68px}.input-area{padding:10px 12px 15px}.message{gap:10px}.avatar{width:30px;height:30px;min-width:30px}.voice-button,.send{width:38px;height:38px;min-width:38px}.input-box{gap:6px;padding:8px}}
+@media(max-width:650px){.sidebar{width:185px;min-width:185px;padding:13px 10px}.logo{font-size:22px;margin-bottom:20px}.topbar{padding:0 13px}.chat{padding:25px 13px}.welcome h1{font-size:31px}.suggestion-grid{grid-template-columns:1fr;gap:8px;margin-top:22px}.suggestion-card{min-height:68px}.input-area{padding:10px 12px 15px}.message{gap:10px}.avatar{width:30px;height:30px;min-width:30px}.voice-button,.send,.attach-button{width:38px;height:38px;min-width:38px}.input-box{gap:6px;padding:8px}}
 @media(max-width:420px){.sidebar{width:145px;min-width:145px;padding:10px 7px}.new-chat{padding:10px 8px;font-size:12px}.history-search{padding:0 6px}.history-search input{font-size:10px}.fullscreen-button{font-size:11px;padding:7px}}
 </style>
 </head>
@@ -93,7 +101,7 @@ textarea::placeholder{color:#85858f}
 
 <div id="authScreen">
 <div class="auth-card">
-<div class="auth-logo">Jax<span>GPT</span></div>
+<div class="auth-logo" id="authLogo">Jax<span>GPT</span></div>
 <h2 id="authTitle">Welcome back</h2>
 <p class="auth-subtitle" id="authSubtitle">Sign in to continue to JaxGPT.</p>
 <form id="authForm">
@@ -111,20 +119,20 @@ textarea::placeholder{color:#85858f}
 
 <div class="app" id="app" style="display:none">
 <aside class="sidebar">
-<div class="logo">Jax<span>GPT</span></div>
+<div class="logo" id="sidebarLogo">Jax<span>GPT</span></div>
 <button class="new-chat" onclick="newChat()">+ &nbsp; New Chat</button>
 <div class="history-heading">Your chats</div>
 <div class="history-search"><span>⌕</span><input id="chatSearch" type="search" placeholder="Search conversations..." aria-label="Search conversations"></div>
 <div class="chat-history" id="chatHistory"><div class="history-empty">Your saved chats will appear here.</div></div>
 <div class="sidebar-bottom">
-<b>JaxGPT</b><br>Your personal AI assistant.<br>Created by Jax & Co.
-<div class="account"><div id="accountEmail"></div><button onclick="signOut()">Sign Out</button></div>
+<b id="sidebarBrand">JaxGPT</b><br>Your personal AI assistant.<br>Created by Jax & Co.
+<div class="account"><div id="accountEmail"></div><div class="plan-label" id="planLabel">FREE PLAN</div><button onclick="signOut()">Sign Out</button></div>
 </div>
 </aside>
 
 <main class="main">
 <header class="topbar">
-<span>JaxGPT</span>
+<span id="topbarBrand">JaxGPT</span>
 <div class="topbar-right">
 <span class="status">● AI READY</span>
 <button class="fullscreen-button" id="fullscreenButton" onclick="toggleFullscreen()">⛶ Fullscreen</button>
@@ -132,7 +140,7 @@ textarea::placeholder{color:#85858f}
 </header>
 <section class="chat" id="chat">
 <div class="welcome" id="welcome">
-<h1>Hey, I'm <span>JaxGPT.</span></h1>
+<h1>Hey, I'm <span id="welcomeBrand">JaxGPT.</span></h1>
 <p>Your personal AI assistant. Ask me anything, create something new, or explore an idea.</p>
 <div class="suggestion-grid">
 <button class="suggestion-card" onclick="useSuggestion('Help me brainstorm a creative project')"><span>✦</span><b>Brainstorm ideas</b><small>Explore something new</small></button>
@@ -143,7 +151,14 @@ textarea::placeholder{color:#85858f}
 </div>
 </section>
 <footer class="input-area">
+<div class="image-preview" id="imagePreview">
+<img id="previewImage" alt="Selected image preview">
+<span id="previewName"></span>
+<button type="button" onclick="clearSelectedImage()" title="Remove image">×</button>
+</div>
 <div class="input-box">
+<input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp">
+<button class="attach-button" id="attachButton" type="button" title="Attach an image">＋</button>
 <textarea id="prompt" placeholder="Message JaxGPT or ask it to make a picture..." rows="1"></textarea>
 <button class="voice-button" id="micButton" type="button" title="Speak to JaxGPT">🎤</button>
 <button class="voice-button" id="voiceToggle" type="button" title="Turn voice responses on">🔇</button>
@@ -158,8 +173,8 @@ textarea::placeholder{color:#85858f}
 <script>
 const SUPABASE_URL="https://xhpdqmfcfnhfjlimxlpw.supabase.co";
 const SUPABASE_KEY="sb_publishable_SYcw9qHsMgJ_Vgg9lM94Ug_yjuD2oNO";
+const API_URL="https://jaxgpt.onrender.com";
 const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
-const EDGE_FUNCTION_NAME="jaxgpt";
 
 let history=[];
 let busy=false;
@@ -167,6 +182,8 @@ let isSignUp=false;
 let currentUser=null;
 let currentChatId=null;
 let savedChats=[];
+let currentPlan="free";
+let selectedImage=null;
 
 const chat=document.getElementById("chat");
 const promptBox=document.getElementById("prompt");
@@ -178,8 +195,63 @@ const app=document.getElementById("app");
 const micButton=document.getElementById("micButton");
 const voiceToggle=document.getElementById("voiceToggle");
 const voiceStatus=document.getElementById("voiceStatus");
+const imageInput=document.getElementById("imageInput");
+const attachButton=document.getElementById("attachButton");
 
 function setVoiceStatus(message){voiceStatus.textContent=message}
+
+function getBrand(){
+if(currentPlan==="premium")return "JaxGPT Premium";
+if(currentPlan==="pro")return "JaxGPT Pro";
+return "JaxGPT";
+}
+
+function updateBranding(){
+const brand=getBrand();
+document.title=brand;
+document.getElementById("authLogo").innerHTML=brand.replace("GPT","<span>GPT</span>");
+document.getElementById("sidebarLogo").innerHTML=brand.replace("GPT","<span>GPT</span>");
+document.getElementById("sidebarBrand").textContent=brand;
+document.getElementById("topbarBrand").textContent=brand;
+document.getElementById("welcomeBrand").textContent=brand+".";
+document.getElementById("planLabel").textContent=currentPlan.toUpperCase()+" PLAN";
+attachButton.classList.toggle("visible",currentPlan==="premium");
+}
+
+function getAccessToken(){
+return supabaseClient.auth.getSession().then(({data,error})=>{
+if(error)throw error;
+const token=data.session?.access_token;
+if(!token)throw new Error("Your session expired. Please sign in again.");
+return token;
+});
+}
+
+async function apiRequest(path,body){
+const token=await getAccessToken();
+const response=await fetch(API_URL+path,{
+method:"POST",
+headers:{
+"Content-Type":"application/json",
+"Authorization":"Bearer "+token
+},
+body:JSON.stringify(body)
+});
+if(!response.ok){
+let data={};
+try{data=await response.json()}catch(e){}
+throw new Error(data.error||"JaxGPT could not complete that request.");
+}
+return response;
+}
+
+function showLimitMessage(error){
+const message=String(error.message||"");
+if(/daily limit|limit reached|request limit/i.test(message)){
+return "You've reached your daily request limit for your current plan. Your allowance resets at midnight UTC.";
+}
+return message;
+}
 
 /* FULLSCREEN */
 async function toggleFullscreen(){
@@ -286,9 +358,61 @@ window.speechSynthesis.speak(speech);
 }
 micButton.addEventListener("click",toggleMicrophone);
 voiceToggle.addEventListener("click",toggleVoiceResponses);
+
 function stopVoiceFeatures(){
 if(recognition&&isListening)recognition.stop();
 if("speechSynthesis" in window)window.speechSynthesis.cancel();
+}
+
+/* IMAGE UPLOAD */
+attachButton.addEventListener("click",()=>{
+if(currentPlan!=="premium"){
+alert("Image analysis is available with JaxGPT Premium.");
+return;
+}
+imageInput.click();
+});
+
+imageInput.addEventListener("change",()=>{
+const file=imageInput.files?.[0];
+if(!file)return;
+if(!["image/png","image/jpeg","image/webp"].includes(file.type)){
+alert("Please choose a PNG, JPG, or WebP image.");
+imageInput.value="";
+return;
+}
+if(file.size>5*1024*1024){
+alert("Please choose an image smaller than 5 MB.");
+imageInput.value="";
+return;
+}
+selectedImage=file;
+document.getElementById("previewImage").src=URL.createObjectURL(file);
+document.getElementById("previewName").textContent=file.name;
+document.getElementById("imagePreview").classList.add("visible");
+promptBox.placeholder="Ask JaxGPT about this image...";
+promptBox.focus();
+});
+
+function clearSelectedImage(){
+selectedImage=null;
+imageInput.value="";
+document.getElementById("imagePreview").classList.remove("visible");
+document.getElementById("previewImage").src="";
+document.getElementById("previewName").textContent="";
+promptBox.placeholder="Message "+getBrand()+" or ask it to make a picture...";
+}
+
+function fileToBase64(file){
+return new Promise((resolve,reject)=>{
+const reader=new FileReader();
+reader.onload=()=>{
+const result=String(reader.result||"");
+resolve(result.split(",")[1]||"");
+};
+reader.onerror=()=>reject(new Error("Could not read the selected image."));
+reader.readAsDataURL(file);
+});
 }
 
 /* AUTHENTICATION */
@@ -337,6 +461,9 @@ submitButton.textContent=isSignUp?"Create Account":"Sign In";
 async function showApp(user){
 if(currentUser&&currentUser.id===user.id&&app.style.display!=="none")return;
 currentUser=user;
+currentPlan=["free","pro","premium"].includes(user.app_metadata?.jaxgpt_plan)
+?user.app_metadata.jaxgpt_plan:"free";
+updateBranding();
 authScreen.style.display="none";
 app.style.display="flex";
 document.getElementById("accountEmail").textContent=user.email||"Signed in";
@@ -347,11 +474,13 @@ async function signOut(){
 stopVoiceFeatures();
 const {error}=await supabaseClient.auth.signOut();
 if(error){alert(error.message);return}
-currentUser=null;history=[];currentChatId=null;savedChats=[];
+currentUser=null;currentPlan="free";history=[];currentChatId=null;savedChats=[];
+clearSelectedImage();
 renderChatList();
 if(document.fullscreenElement)await document.exitFullscreen();
 app.style.display="none";authScreen.style.display="flex";
 authForm.reset();authMessage.textContent="";
+updateBranding();
 }
 
 async function checkLogin(){
@@ -505,7 +634,7 @@ const content=document.createElement("div");
 content.className="message-content";
 const name=document.createElement("div");
 name.className="message-name";
-name.textContent=role==="user"?"You":"JaxGPT";
+name.textContent=role==="user"?"You":getBrand();
 const body=document.createElement("div");
 body.className="message-body";
 renderMessageBody(body,text,role);
@@ -534,23 +663,6 @@ link.textContent="Open / Download image";
 body.append(image,document.createElement("br"),link);
 }
 
-/* IMAGE REQUEST DETECTION */
-function getImagePrompt(message){
-const text=message.trim();
-if(/\b(code|coding|program|script|html|css|javascript|python)\b/i.test(text)&&
-!/\b(make|create|generate|draw|paint|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\b/i.test(text))return null;
-const patterns=[
-/\b(?:make|create|generate|draw|paint|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of\s+)?(.+)/i,
-/\b(?:image|picture|photo|illustration|artwork|drawing)\s+of\s+(.+)/i,
-/\b(?:draw|paint)\s+(?:me\s+)?(.+)/i
-];
-for(const pattern of patterns){
-const match=text.match(pattern);
-if(match&&match[1]&&match[1].trim())return match[1].trim();
-}
-return null;
-}
-
 function addGeneratedImage(imageUrl,prompt){
 const wrapper=addMessage("assistant","");
 const body=wrapper.querySelector(".message-body");
@@ -569,20 +681,43 @@ download.textContent="Open / Download image";
 body.append(image,document.createElement("br"),download);
 }
 
-/* IMAGE GENERATION - USE PUTER'S CURRENT DEFAULT MODEL */
+/* IMAGE REQUEST DETECTION */
+function getImagePrompt(message){
+const text=message.trim();
+if(/\b(code|coding|program|script|html|css|javascript|python)\b/i.test(text)&&
+!/\b(make|create|generate|draw|paint|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\b/i.test(text))return null;
+const patterns=[
+/\b(?:make|create|generate|draw|paint|design|render)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|drawing)\s+(?:of\s+)?(.+)/i,
+/\b(?:image|picture|photo|illustration|artwork|drawing)\s+of\s+(.+)/i,
+/\b(?:draw|paint)\s+(?:me\s+)?(.+)/i
+];
+for(const pattern of patterns){
+const match=text.match(pattern);
+if(match&&match[1]&&match[1].trim())return match[1].trim();
+}
+return null;
+}
+
+/* IMAGE GENERATION */
 async function generateImage(prompt){
-if(!window.puter||!puter.ai||typeof puter.ai.txt2img!=="function"){
-throw new Error("Puter image generation did not load. Refresh the page and try again.");
+const response=await apiRequest("/image",{prompt});
+const blob=await response.blob();
+if(!blob.type.startsWith("image/"))throw new Error("The image service returned an invalid image.");
+return blob;
 }
 
-/* No model ID is specified. Puter chooses its current default model. */
-const result=await puter.ai.txt2img(prompt);
-
-const imageUrl=result?.src;
-if(!imageUrl){
-throw new Error("Puter did not return an image. Please try again.");
-}
-return imageUrl;
+/* PREMIUM IMAGE ANALYSIS */
+async function analyzeImage(file,prompt){
+if(currentPlan!=="premium")throw new Error("Image analysis is only available with JaxGPT Premium.");
+const image=await fileToBase64(file);
+const response=await apiRequest("/analyze-image",{
+prompt:prompt||"Please analyze this image and help me understand or solve what is shown.",
+image,
+mimeType:file.type
+});
+const data=await response.json();
+if(!data.reply)throw new Error(data.error||"JaxGPT could not analyze that image.");
+return data.reply;
 }
 
 /* SEND MESSAGE */
@@ -592,65 +727,62 @@ if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();sendMessage()}
 
 async function sendMessage(){
 const message=promptBox.value.trim();
-if(!message||busy||!currentUser)return;
+if((!message&&!selectedImage)||busy||!currentUser)return;
 if(isListening&&recognition)recognition.stop();
 
+const attachedFile=selectedImage;
 busy=true;
 sendButton.disabled=true;
 promptBox.value="";
 promptBox.style.height="auto";
-addMessage("user",message);
-history.push({role:"user",content:message});
+
+const displayMessage=message||(attachedFile?"Please analyze this image.":"");
+addMessage("user",displayMessage+(attachedFile?" [Image attached: "+attachedFile.name+"]":""));
+history.push({role:"user",content:displayMessage+(attachedFile?" [Image attached]":"")});
 await saveCurrentChat();
 
-const typing=addMessage("assistant","JaxGPT is thinking...");
+const typing=addMessage("assistant",getBrand()+" is thinking...");
 
 try{
+if(attachedFile){
+typing.querySelector(".message-body").textContent="JaxGPT Premium is analyzing your image...";
+const reply=await analyzeImage(attachedFile,message);
+typing.querySelector(".message-name").textContent=getBrand();
+renderMessageBody(typing.querySelector(".message-body"),reply,"assistant");
+history.push({role:"assistant",content:reply});
+clearSelectedImage();
+await saveCurrentChat();
+speakResponse(reply);
+
+}else{
 const imagePrompt=getImagePrompt(message);
 
 if(imagePrompt){
 typing.querySelector(".message-body").textContent="JaxGPT is creating your image. This may take a little while...";
-
-const imageUrl=await generateImage(imagePrompt);
-
+const blob=await generateImage(imagePrompt);
+const imageUrl=URL.createObjectURL(blob);
 typing.remove();
 addGeneratedImage(imageUrl,imagePrompt);
-
 history.push({
 role:"assistant",
-content:"Generated an image of: "+imagePrompt,
-imageUrl:imageUrl,
-prompt:imagePrompt
+content:"Generated an image of: "+imagePrompt
 });
 await saveCurrentChat();
 
 }else{
-const {data,error}=await supabaseClient.functions.invoke(EDGE_FUNCTION_NAME,{
-body:{messages:history}
-});
-
-if(error){
-let details=error.message||"Could not contact the JaxGPT AI function.";
-if(error.context){
-try{
-const responseData=await error.context.json();
-if(responseData.error)details=responseData.error;
-}catch(ignored){}
-}
-throw new Error(details);
-}
-
+const response=await apiRequest("/chat",{messages:history});
+const data=await response.json();
 if(!data||!data.reply)throw new Error(data?.error||"The AI returned an empty response.");
-
+typing.querySelector(".message-name").textContent=getBrand();
 renderMessageBody(typing.querySelector(".message-body"),data.reply,"assistant");
 history.push({role:"assistant",content:data.reply});
 await saveCurrentChat();
 speakResponse(data.reply);
 }
-
+}
 }catch(error){
 console.error("JaxGPT request failed:",error);
-typing.querySelector(".message-body").textContent="Error: "+(error.message||"Something went wrong.");
+typing.querySelector(".message-body").textContent="Error: "+showLimitMessage(error);
 await saveCurrentChat();
 }finally{
 busy=false;
@@ -664,7 +796,7 @@ chat.scrollTop=chat.scrollHeight;
 function showWelcome(){
 chat.innerHTML=`
 <div class="welcome" id="welcome">
-<h1>Hey, I'm <span>JaxGPT.</span></h1>
+<h1>Hey, I'm <span id="welcomeBrand">${getBrand()}.</span></h1>
 <p>Your personal AI assistant. Ask me anything, create something new, or explore an idea.</p>
 <div class="suggestion-grid">
 <button class="suggestion-card" onclick="useSuggestion('Help me brainstorm a creative project')"><span>✦</span><b>Brainstorm ideas</b><small>Explore something new</small></button>
@@ -679,6 +811,7 @@ function newChat(){
 stopVoiceFeatures();
 history=[];
 currentChatId=null;
+clearSelectedImage();
 renderChatList();
 showWelcome();
 }
