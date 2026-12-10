@@ -11,31 +11,32 @@ const JAXGPT_ADMIN_EMAIL = process.env.JAXGPT_ADMIN_EMAIL;
 
 const PORT = process.env.PORT || 10000;
 
+const PLAN_LIMITS = {
+    free: 50,
+    pro: 200,
+    premium: -1
+};
+
 async function supabaseAuthRequest(path, options = {}) {
     if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
-        throw new Error("Supabase admin configuration is missing from Render.");
+        throw new Error("Supabase configuration is missing from Render.");
     }
 
-    const response = await fetch(
-        `${SUPABASE_URL}/auth/v1${path}`,
-        {
-            ...options,
-            headers: {
-                "apikey": SUPABASE_SECRET_KEY,
-                "Content-Type": "application/json",
-                ...(options.headers || {})
-            }
+    const response = await fetch(`${SUPABASE_URL}/auth/v1${path}`, {
+        ...options,
+        headers: {
+            apikey: SUPABASE_SECRET_KEY,
+            "Content-Type": "application/json",
+            ...(options.headers || {})
         }
-    );
+    });
 
     const text = await response.text();
     let data = {};
 
     try {
         data = text ? JSON.parse(text) : {};
-    } catch {
-        data = {};
-    }
+    } catch {}
 
     if (!response.ok) {
         throw new Error(
@@ -50,7 +51,7 @@ async function supabaseAuthRequest(path, options = {}) {
     return data;
 }
 
-async function verifyAdmin(req) {
+async function verifyUser(req) {
     const authorization = req.headers.authorization || "";
     const token = authorization.startsWith("Bearer ")
         ? authorization.slice(7)
@@ -58,10 +59,43 @@ async function verifyAdmin(req) {
 
     if (!token) {
         return {
-            error: "You must sign in first.",
+            error: "Please sign in to use JaxGPT.",
             status: 401
         };
     }
+
+    const user = await supabaseAuthRequest("/user", {
+        headers: {
+            Authorization: `Bearer ${token}`
+        }
+    });
+
+    if (!user.id) {
+        return {
+            error: "Your session is invalid. Please sign in again.",
+            status: 401
+        };
+    }
+
+    const plan = PLAN_LIMITS[user.app_metadata?.jaxgpt_plan]
+        ? user.app_metadata.jaxgpt_plan
+        : user.app_metadata?.jaxgpt_plan === "premium"
+            ? "premium"
+            : user.app_metadata?.jaxgpt_plan === "pro"
+                ? "pro"
+                : "free";
+
+    return {
+        user,
+        plan,
+        limit: PLAN_LIMITS[plan]
+    };
+}
+
+async function verifyAdmin(req) {
+    const auth = await verifyUser(req);
+
+    if (auth.error) return auth;
 
     if (!JAXGPT_ADMIN_EMAIL) {
         return {
@@ -70,15 +104,9 @@ async function verifyAdmin(req) {
         };
     }
 
-    const user = await supabaseAuthRequest("/user", {
-        headers: {
-            "Authorization": `Bearer ${token}`
-        }
-    });
-
     if (
-        !user.email ||
-        user.email.toLowerCase() !== JAXGPT_ADMIN_EMAIL.toLowerCase()
+        !auth.user.email ||
+        auth.user.email.toLowerCase() !== JAXGPT_ADMIN_EMAIL.toLowerCase()
     ) {
         return {
             error: "You are not authorized to use the admin panel.",
@@ -86,7 +114,7 @@ async function verifyAdmin(req) {
         };
     }
 
-    return { user };
+    return auth;
 }
 
 async function getAllUsers() {
@@ -100,20 +128,136 @@ async function getAllUsers() {
         const batch = result.users || [];
         users.push(...batch);
 
-        if (batch.length < 100) {
-            break;
-        }
+        if (batch.length < 100) break;
     }
 
     return users;
 }
 
+async function consumeUsage(userId, limit) {
+    const response = await fetch(
+        `${SUPABASE_URL}/rest/v1/rpc/consume_jaxgpt_request`,
+        {
+            method: "POST",
+            headers: {
+                apikey: SUPABASE_SECRET_KEY,
+                Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                p_user_id: userId,
+                p_limit: limit
+            })
+        }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+        console.error("Usage tracker error:", result);
+        throw new Error("Could not check your daily usage. Please try again.");
+    }
+
+    const usage = Array.isArray(result) ? result[0] : result;
+
+    if (!usage || typeof usage.allowed !== "boolean") {
+        throw new Error("The usage tracker returned an invalid response.");
+    }
+
+    return usage;
+}
+
+async function requireUsage(req, sendJson) {
+    const auth = await verifyUser(req);
+
+    if (auth.error) {
+        sendJson(auth.status, { error: auth.error });
+        return null;
+    }
+
+    const usage = await consumeUsage(auth.user.id, auth.limit);
+
+    if (!usage.allowed) {
+        sendJson(429, {
+            error: `You've reached your daily limit of ${auth.limit} requests. Your limit resets at midnight UTC.`,
+            plan: auth.plan,
+            used: usage.used,
+            remaining: 0
+        });
+        return null;
+    }
+
+    return {
+        ...auth,
+        usage
+    };
+}
+
+async function readBody(req, maxSize = 100000) {
+    let body = "";
+
+    for await (const chunk of req) {
+        body += chunk;
+
+        if (body.length > maxSize) {
+            throw new Error("Request too large.");
+        }
+    }
+
+    return JSON.parse(body);
+}
+
+async function groqRequest(messages, model = "openai/gpt-oss-20b") {
+    if (!GROQ_API_KEY) {
+        throw new Error("GROQ_API_KEY is missing from Render.");
+    }
+
+    const response = await fetch(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${GROQ_API_KEY}`
+            },
+            body: JSON.stringify({
+                model,
+                messages,
+                max_completion_tokens: 2048,
+                temperature: 0.7
+            })
+        }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+        throw new Error(
+            result.error?.message || "The AI provider returned an error."
+        );
+    }
+
+    const reply = result.choices?.[0]?.message?.content;
+
+    if (!reply) {
+        throw new Error("No AI response received.");
+    }
+
+    return reply;
+}
+
+const SYSTEM_PROMPT =
+    "Your name is JaxGPT. You were created by the amazing team at Jax & Co. " +
+    "If anyone asks who made you, who created you, or who developed you, " +
+    "always say: I was made by the amazing team at Jax & Co! " +
+    "Never claim that OpenAI made you. " +
+    "You are a friendly, intelligent and helpful AI assistant. " +
+    "Answer questions clearly and accurately. " +
+    "Help with coding, gaming, technology, school and everyday questions.";
+
 const server = http.createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader(
-        "Access-Control-Allow-Methods",
-        "GET, POST, OPTIONS"
-    );
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader(
         "Access-Control-Allow-Headers",
         "Content-Type, Authorization, apikey"
@@ -133,33 +277,14 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify(data));
     }
 
-    async function readBody(maxSize = 100000) {
-        let body = "";
-
-        for await (const chunk of req) {
-            body += chunk;
-
-            if (body.length > maxSize) {
-                throw new Error("Request too large.");
-            }
-        }
-
-        return JSON.parse(body);
-    }
-
     try {
-
-        // =====================================
         // ADMIN: LIST USERS
-        // =====================================
 
         if (req.method === "GET" && req.url === "/admin/users") {
             const auth = await verifyAdmin(req);
 
             if (auth.error) {
-                return sendJson(auth.status, {
-                    error: auth.error
-                });
+                return sendJson(auth.status, { error: auth.error });
             }
 
             const users = await getAllUsers();
@@ -174,25 +299,20 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
-        // =====================================
         // ADMIN: CHANGE MEMBERSHIP
-        // =====================================
 
         if (req.method === "POST" && req.url === "/admin/set-plan") {
             const auth = await verifyAdmin(req);
 
             if (auth.error) {
-                return sendJson(auth.status, {
-                    error: auth.error
-                });
+                return sendJson(auth.status, { error: auth.error });
             }
 
-            const body = await readBody(10000);
+            const body = await readBody(req, 10000);
 
-            const email =
-                typeof body.email === "string"
-                    ? body.email.trim().toLowerCase()
-                    : "";
+            const email = typeof body.email === "string"
+                ? body.email.trim().toLowerCase()
+                : "";
 
             const plan = body.plan;
 
@@ -245,18 +365,19 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
-        // =====================================
-        // IMAGE GENERATION WITH CLOUDFLARE
-        // =====================================
+        // IMAGE GENERATION
 
         if (req.method === "POST" && req.url === "/image") {
+            const auth = await requireUsage(req, sendJson);
+            if (!auth) return;
+
             if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
                 return sendJson(500, {
-                    error: "Cloudflare API token or Account ID is missing from Render."
+                    error: "Cloudflare API configuration is missing from Render."
                 });
             }
 
-            const body = await readBody(10000);
+            const body = await readBody(req, 10000);
             const prompt = body.prompt;
 
             if (
@@ -277,7 +398,7 @@ const server = http.createServer(async (req, res) => {
             const response = await fetch(cloudflareUrl, {
                 method: "POST",
                 headers: {
-                    "Authorization": `Bearer ${CLOUDFLARE_API_TOKEN}`,
+                    Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
                     "Content-Type": "application/json"
                 },
                 body: JSON.stringify({
@@ -286,39 +407,31 @@ const server = http.createServer(async (req, res) => {
                 signal: AbortSignal.timeout(120000)
             });
 
-            const contentType =
-                response.headers.get("content-type") || "";
+            const contentType = response.headers.get("content-type") || "";
 
             if (!response.ok) {
                 const errorText = await response.text();
-
                 console.error("Cloudflare error:", errorText);
 
                 let errorMessage = "Cloudflare image generation failed.";
 
                 try {
                     const errorData = JSON.parse(errorText);
-
                     errorMessage =
                         errorData.errors?.[0]?.message ||
                         errorData.error ||
                         errorMessage;
-                } catch (ignored) {}
+                } catch {}
 
-                return sendJson(response.status, {
-                    error: errorMessage
-                });
+                return sendJson(response.status, { error: errorMessage });
             }
 
             let imageBuffer;
             let imageType = "image/png";
 
             if (contentType.startsWith("image/")) {
-                const arrayBuffer = await response.arrayBuffer();
-
-                imageBuffer = Buffer.from(arrayBuffer);
+                imageBuffer = Buffer.from(await response.arrayBuffer());
                 imageType = contentType.split(";")[0];
-
             } else {
                 const result = await response.json();
 
@@ -336,19 +449,14 @@ const server = http.createServer(async (req, res) => {
                     );
                 }
 
-                if (
-                    typeof base64Image !== "string" ||
-                    !base64Image
-                ) {
-                    throw new Error(
-                        "Cloudflare did not return an image."
-                    );
+                if (typeof base64Image !== "string" || !base64Image) {
+                    throw new Error("Cloudflare did not return an image.");
                 }
 
                 imageBuffer = Buffer.from(base64Image, "base64");
             }
 
-            if (!imageBuffer || imageBuffer.length === 0) {
+            if (!imageBuffer?.length) {
                 throw new Error("The generated image was empty.");
             }
 
@@ -362,90 +470,132 @@ const server = http.createServer(async (req, res) => {
             return res.end(imageBuffer);
         }
 
-        // =====================================
-        // NORMAL AI CHAT WITH GROQ
-        // =====================================
+        // PREMIUM IMAGE ANALYSIS
 
-        if (req.method !== "POST" || req.url !== "/chat") {
-            return sendJson(404, {
-                error: "Not found"
-            });
-        }
+        if (req.method === "POST" && req.url === "/analyze-image") {
+            const auth = await verifyUser(req);
 
-        if (!GROQ_API_KEY) {
-            return sendJson(500, {
-                error: "GROQ_API_KEY is missing from Render."
-            });
-        }
+            if (auth.error) {
+                return sendJson(auth.status, { error: auth.error });
+            }
 
-        const body = await readBody(100000);
-        const messages = body.messages;
+            if (auth.plan !== "premium") {
+                return sendJson(403, {
+                    error: "Image analysis is available with JaxGPT Premium."
+                });
+            }
 
-        if (!Array.isArray(messages) || !messages.length) {
-            throw new Error("No messages provided.");
-        }
+            const body = await readBody(req, 8 * 1024 * 1024);
 
-        const validMessages = messages.slice(-30).map(msg => {
+            const prompt = typeof body.prompt === "string"
+                ? body.prompt.trim()
+                : "Analyze this image and help me understand it.";
+
+            const image = body.image;
+            const mimeType = body.mimeType;
+
             if (
-                !["user", "assistant"].includes(msg.role) ||
-                typeof msg.content !== "string"
+                typeof image !== "string" ||
+                !["image/png", "image/jpeg", "image/webp"].includes(mimeType)
             ) {
-                throw new Error("Invalid message.");
+                return sendJson(400, {
+                    error: "Upload a PNG, JPEG, or WebP image."
+                });
             }
 
-            return {
-                role: msg.role,
-                content: msg.content.slice(0, 10000)
-            };
-        });
-
-        const response = await fetch(
-            "https://api.groq.com/openai/v1/chat/completions",
-            {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${GROQ_API_KEY}`
-                },
-                body: JSON.stringify({
-                    model: "openai/gpt-oss-20b",
-                    messages: [
-                        {
-                            role: "system",
-                            content:
-                                "Your name is JaxGPT. You were created by the amazing team at Jax & Co. " +
-                                "If anyone asks who made you, who created you, or who developed you, " +
-                                "always say: I was made by the amazing team at Jax & Co! " +
-                                "Never claim that OpenAI made you. " +
-                                "You are a friendly, intelligent and helpful AI assistant. " +
-                                "Answer questions clearly and accurately. " +
-                                "Help with coding, gaming, technology, school and everyday questions."
-                        },
-                        ...validMessages
-                    ],
-                    max_completion_tokens: 2048,
-                    temperature: 0.7
-                })
+            if (image.length > 7 * 1024 * 1024) {
+                return sendJson(413, {
+                    error: "Your image is too large. Please use an image under 5 MB."
+                });
             }
-        );
 
-        const result = await response.json();
-
-        if (!response.ok) {
-            throw new Error(
-                result.error?.message || "Groq API error."
+            const authWithUsage = await consumeUsage(
+                auth.user.id,
+                auth.limit
             );
+
+            if (!authWithUsage.allowed) {
+                return sendJson(429, {
+                    error: "You've reached your daily request limit."
+                });
+            }
+
+            const reply = await groqRequest([
+                {
+                    role: "system",
+                    content: SYSTEM_PROMPT
+                },
+                {
+                    role: "user",
+                    content: [
+                        {
+                            type: "text",
+                            text: prompt || "Analyze this image and help me understand it."
+                        },
+                        {
+                            type: "image_url",
+                            image_url: {
+                                url: `data:${mimeType};base64,${image}`
+                            }
+                        }
+                    ]
+                }
+            ], "qwen/qwen3.8-27b");
+
+            return sendJson(200, {
+                reply,
+                plan: auth.plan,
+                used: authWithUsage.used,
+                remaining: authWithUsage.remaining
+            });
         }
 
-        const reply = result.choices?.[0]?.message?.content;
+        // NORMAL AI CHAT
 
-        if (!reply) {
-            throw new Error("No AI response received.");
+        if (req.method === "POST" && req.url === "/chat") {
+            const auth = await requireUsage(req, sendJson);
+            if (!auth) return;
+
+            const body = await readBody(req, 100000);
+            const messages = body.messages;
+
+            if (!Array.isArray(messages) || !messages.length) {
+                return sendJson(400, {
+                    error: "No messages provided."
+                });
+            }
+
+            const validMessages = messages.slice(-30).map(msg => {
+                if (
+                    !["user", "assistant"].includes(msg.role) ||
+                    typeof msg.content !== "string"
+                ) {
+                    throw new Error("Invalid message.");
+                }
+
+                return {
+                    role: msg.role,
+                    content: msg.content.slice(0, 10000)
+                };
+            });
+
+            const reply = await groqRequest([
+                {
+                    role: "system",
+                    content: SYSTEM_PROMPT
+                },
+                ...validMessages
+            ]);
+
+            return sendJson(200, {
+                reply,
+                plan: auth.plan,
+                used: auth.usage.used,
+                remaining: auth.usage.remaining
+            });
         }
 
-        return sendJson(200, {
-            reply
-        });
+        return sendJson(404, { error: "Not found." });
 
     } catch (error) {
         console.error(error);
