@@ -258,7 +258,7 @@ async function requireUsage(req, res) {
     }
 }
 
-async function groqRequest(messages, model = "openai/gpt-oss-20b", maxTokens = 2048) {
+async function groqRequest(messages, model = "openai/gpt-oss-20b", maxTokens = 800) {
     if (!GROQ_API_KEY) {
         throw new Error("The Groq API key is missing.");
     }
